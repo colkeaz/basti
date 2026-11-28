@@ -1,0 +1,172 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), "Geist", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: var(--font-newsreader), "Newsreader", Georgia, serif;
+  --font-mono: var(--font-geist-mono), "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-surface-subtle: var(--bg-surface-subtle);
+  --color-border-hairline: var(--border-hairline);
+  --color-border-strong: var(--border-strong);
+  --color-border-control: var(--border-control);
+  --color-ink: var(--text-ink);
+  --color-ink-body: var(--text-ink-body);
+  --color-ink-muted: var(--text-ink-muted);
+
+  --color-cta-bg: var(--cta-bg);
+  --color-cta-hover: var(--cta-hover);
+  --color-cta-fg: var(--cta-fg);
+
+  --color-recalled-bg: var(--pastel-recalled-bg);
+  --color-recalled-fg: var(--pastel-recalled-fg);
+  --color-partial-bg: var(--pastel-partial-bg);
+  --color-partial-fg: var(--pastel-partial-fg);
+  --color-missed-bg: var(--pastel-missed-bg);
+  --color-missed-fg: var(--pastel-missed-fg);
+  --color-citation-bg: var(--pastel-citation-bg);
+  --color-citation-fg: var(--pastel-citation-fg);
+}
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #F7F6F3;
+  --bg-surface: #FFFFFF;
+  --bg-surface-subtle: #F2F1ED;
+  --border-hairline: #EAEAEA;
+  --border-strong: #D4D2CC;
+  --border-control: #8C8A84;
+  --text-ink: #111111;
+  --text-ink-body: #2F3437;
+  --text-ink-muted: #5E5D5A;
+
+  --cta-bg: #111111;
+  --cta-hover: #333333;
+  --cta-fg: #FFFFFF;
+
+  /* WCAG 2.2 AA (>= 4.5:1) spot pastels */
+  --pastel-recalled-bg: #EDF3EC;
+  --pastel-recalled-fg: #26532A;
+  --pastel-partial-bg: #FBF3DB;
+  --pastel-partial-fg: #7A5100;
+  --pastel-missed-bg: #FDEBEC;
+  --pastel-missed-fg: #9F2F2D;
+  --pastel-citation-bg: #E1F3FE;
+  --pastel-citation-fg: #185782;
+
+  --focus-ring: #185782;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-canvas: #141413;
+  --bg-surface: #1C1B19;
+  --bg-surface-subtle: #242320;
+  --border-hairline: #2A2927;
+  --border-strong: #3E3C38;
+  --border-control: #76746E;
+  --text-ink: #F5F4F0;
+  --text-ink-body: #E2E0DA;
+  --text-ink-muted: #A8A6A1;
+
+  --cta-bg: #F5F4F0;
+  --cta-hover: #DCDAD3;
+  --cta-fg: #141413;
+
+  /* Dark-mode WCAG 2.2 AA (>= 4.5:1) muted semantic pastels */
+  --pastel-recalled-bg: #1B2B1D;
+  --pastel-recalled-fg: #A3D9A7;
+  --pastel-partial-bg: #2E2614;
+  --pastel-partial-fg: #F2CF7E;
+  --pastel-missed-bg: #311B1C;
+  --pastel-missed-fg: #F5A3A2;
+  --pastel-citation-bg: #162836;
+  --pastel-citation-fg: #95CEF5;
+
+  --focus-ring: #95CEF5;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-ink-body);
+    font-family: var(--font-sans);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3 {
+    color: var(--text-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.prose-measure {
+  max-width: 65ch;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Physical keystroke chip */
+.basti-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  padding: 0.125rem 0.375rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.2;
+  color: var(--text-ink-muted);
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+}
+
+/* Subtle editorial card hover */
+.basti-card-interactive {
+  transition: border-color 180ms ease, transform 180ms ease;
+}
+
+.basti-card-interactive:hover {
+  border-color: var(--border-strong);
+}
+
+/* Flashcard reveal transition */
+.basti-flip-surface {
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .basti-flip-surface {
+    transform: none !important;
+  }
+}

@@ -1,0 +1,10 @@
+/data/
+/node_modules/
+/.next/
+/test-results/
+/playwright-report/
+/.npm-cache/
+/next-env.d.ts
+*.tsbuildinfo
+.env*
+!.env.example

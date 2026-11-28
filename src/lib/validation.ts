@@ -1,0 +1,77 @@
+import { z } from "zod";
+
+export const idSchema = z.string().uuid();
+export const studyMethodSchema = z.enum(["blurting", "active_recall", "flashcards"]);
+export const generationModeSchema = z.enum(["offline", "llm"]);
+export const algorithmSchema = z.enum(["fsrs", "sm2"]);
+export const ratingSchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
+export const materialTypeSchema = z.enum(["pdf", "docx", "pptx", "md", "txt", "paste"]);
+export const itemTypeSchema = z.enum(["flashcard", "question", "concept"]);
+export const uploadLimitBytes = 25 * 1024 * 1024;
+
+export const diagnosticSchema = z.object({
+  domain: z.enum(["stem", "humanities", "medicine_law", "languages", "general"]),
+  materialType: z.enum(["facts_terms", "concepts_prose", "problem_solving"]),
+  daysUntilExam: z.int().min(0).max(365),
+  familiarity: z.enum(["beginner", "intermediate", "reviewing"]),
+  dailyMinutes: z.int().min(5).max(480),
+});
+
+export const uploadSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  file: z.instanceof(File).optional(),
+  rawText: z.string().max(uploadLimitBytes).refine((text) => text.trim().length > 0).optional(),
+}).refine(({ file, rawText }) => Boolean(file) !== Boolean(rawText), {
+  message: "Provide either one file or pasted text.",
+});
+
+const pageQuery = z.object({
+  limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(50)).optional(),
+  offset: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(0).max(1_000_000)).optional(),
+});
+export const materialsQuerySchema = pageQuery.extend({ q: z.string().trim().max(200).optional() });
+export const reviewerQuerySchema = pageQuery;
+export const dueQuerySchema = pageQuery.extend({ setId: idSchema.optional() });
+export const generateSchema = z.object({
+  materialId: idSchema,
+  methodType: studyMethodSchema,
+  generationMode: generationModeSchema.default("offline"),
+  maxItems: z.int().min(1).max(50).default(20),
+  allowExternalLlm: z.boolean().default(false),
+}).refine((value) => value.generationMode !== "llm" || value.allowExternalLlm, {
+  path: ["allowExternalLlm"],
+  message: "Enable external language model access for this material.",
+});
+export const reviewSchema = z.object({
+  studyItemId: idSchema,
+  rating: ratingSchema,
+  algorithm: algorithmSchema.default("fsrs"),
+  durationMs: z.int().min(0).max(86_400_000).default(0),
+});
+export const blurtSchema = z.object({
+  reviewerSetId: idSchema,
+  sectionLabel: z.string().trim().min(1).max(300).default("All sections"),
+  userText: z.string().trim().max(100_000),
+  durationSeconds: z.int().min(0).max(86_400).default(0),
+});
+export const exportQuerySchema = z.object({ format: z.enum(["json", "anki_csv"]).default("json") });
+export const generatedItemSchema = z.object({
+  prompt: z.string().trim().min(1).max(500),
+  answer: z.string().trim().min(1).max(3000),
+  sourceChunkId: idSchema,
+  quoteExcerpt: z.string().trim().min(1).max(3000),
+});
+
+export type DiagnosticInput = z.infer<typeof diagnosticSchema>;
+export type DiagnosticDomain = DiagnosticInput["domain"];
+export type DiagnosticMaterialType = DiagnosticInput["materialType"];
+export type DiagnosticFamiliarity = DiagnosticInput["familiarity"];
+export type StudyMethodType = z.infer<typeof studyMethodSchema>;
+export type GenerationMode = z.infer<typeof generationModeSchema>;
+export type SrsAlgorithm = z.infer<typeof algorithmSchema>;
+export type SrsRating = z.infer<typeof ratingSchema>;
+export type MaterialType = z.infer<typeof materialTypeSchema>;
+export type ItemType = z.infer<typeof itemTypeSchema>;
+export type GenerateInput = z.infer<typeof generateSchema>;
+export type ReviewInput = z.infer<typeof reviewSchema>;
+export type BlurtInput = z.infer<typeof blurtSchema>;
