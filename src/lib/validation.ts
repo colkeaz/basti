@@ -19,6 +19,7 @@ export const diagnosticSchema = z.object({
 
 export const uploadSchema = z.object({
   title: z.string().trim().min(1).max(200),
+  spaceId: idSchema.optional(),
   file: z.instanceof(File).optional(),
   rawText: z.string().max(uploadLimitBytes).refine((text) => text.trim().length > 0).optional(),
 }).refine(({ file, rawText }) => Boolean(file) !== Boolean(rawText), {
@@ -29,15 +30,37 @@ const pageQuery = z.object({
   limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(50)).optional(),
   offset: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(0).max(1_000_000)).optional(),
 });
-export const materialsQuerySchema = pageQuery.extend({ q: z.string().trim().max(200).optional() });
+export const createSpaceSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).default(""),
+});
+export const updateSpaceSchema = z.object({
+  title: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(500).optional(),
+}).refine((v) => v.title !== undefined || v.description !== undefined, {
+  message: "Provide a title or description to update.",
+});
+export const assignMaterialSpaceSchema = z.object({ spaceId: idSchema.nullable() });
+export const spacesQuerySchema = pageQuery.extend({ q: z.string().trim().max(200).optional() });
+export const materialsQuerySchema = spacesQuerySchema.extend({
+  spaceId: z.union([idSchema, z.literal("unfiled")]).optional(),
+});
 export const reviewerQuerySchema = pageQuery;
 export const dueQuerySchema = pageQuery.extend({ setId: idSchema.optional() });
 export const generateSchema = z.object({
-  materialId: idSchema,
+  materialId: idSchema.optional(),
+  spaceId: idSchema.optional(),
+  materialIds: z.array(idSchema).min(1).max(500).optional(),
+  title: z.string().trim().min(1).max(200).optional(),
   methodType: studyMethodSchema,
   generationMode: generationModeSchema.default("offline"),
   maxItems: z.int().min(1).max(50).default(20),
   allowExternalLlm: z.boolean().default(false),
+}).refine((v) => Boolean(v.materialId) !== Boolean(v.spaceId), {
+  message: "Choose one material or one space.",
+}).refine((v) => !v.materialIds || Boolean(v.spaceId), {
+  path: ["materialIds"],
+  message: "Material selections require a space.",
 }).refine((value) => value.generationMode !== "llm" || value.allowExternalLlm, {
   path: ["allowExternalLlm"],
   message: "Enable external language model access for this material.",

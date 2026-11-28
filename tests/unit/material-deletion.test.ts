@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { DELETE } from "@/app/api/materials/[id]/route";
 import { getDb } from "@/db";
-import { materials, reviewerSets } from "@/db/schema";
+import { materials, reviewerSets, studyItems } from "@/db/schema";
 import type { DeleteMaterialResponse } from "@/lib/dto";
 
 it("preserves legacy sets during migration and returns every cascaded set ID", async () => {
@@ -57,6 +57,11 @@ it("preserves legacy sets during migration and returns every cascaded set ID", a
     db.insert(reviewerSets).values(sets.map<typeof reviewerSets.$inferInsert>((set) => ({
       ...set, methodType: "flashcards", generationMode: "offline", title: "Set", createdAt,
     }))).run();
+    const items = [legacySetId, ...sets.map(({ id }) => id)].map<typeof studyItems.$inferInsert>((reviewerSetId) => ({
+      id: randomUUID(), reviewerSetId, position: 0, itemType: "flashcard",
+      prompt: "Prompt", answer: "Answer", groundingStatus: "verified",
+    }));
+    db.insert(studyItems).values(items).run();
 
     const request = new Request("http://localhost/api/materials/" + materialId, { method: "DELETE" });
     const params = { params: Promise.resolve({ id: materialId }) };
@@ -66,9 +71,11 @@ it("preserves legacy sets during migration and returns every cascaded set ID", a
     expect(body).toEqual({
       deleted: true,
       deletedReviewerSetIds: [legacySetId, ...additionalSets].sort(),
+      deletedStudyItemIds: items.filter((item) => item.reviewerSetId !== unrelatedSetId).map(({ id }) => id).sort(),
     });
     expect(db.select({ id: materials.id }).from(materials).all()).toEqual([{ id: otherMaterialId }]);
     expect(db.select({ id: reviewerSets.id }).from(reviewerSets).all()).toEqual([{ id: unrelatedSetId }]);
+    expect(db.select({ reviewerSetId: studyItems.reviewerSetId }).from(studyItems).all()).toEqual([{ reviewerSetId: unrelatedSetId }]);
     expect((await DELETE(request, params)).status).toBe(404);
   } finally {
     db?.$client.close();

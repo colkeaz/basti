@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { itemCitations, materials, reviewerSets, sourceChunks, srsStates, studyItems } from "@/db/schema";
+import { requireSpace } from "@/db/spaces";
 import { ApiError, errorResponse, readJson } from "@/lib/api-error";
 import type { GenerateReviewerResponse } from "@/lib/dto";
 import { generateReviewer, itemTypeForMethod } from "@/lib/generator";
+import { sanitizeMaterialTitle } from "@/lib/ingestion/validate-file";
 import { initialSrsState } from "@/lib/srs";
 import { generateSchema, type StudyMethodType } from "@/lib/validation";
 
@@ -17,28 +19,50 @@ export async function POST(request: Request) {
   try {
     const input = generateSchema.parse(await readJson(request));
     const db = getDb();
-    const filter = eq(materials.id, input.materialId);
-    const material = db.select().from(materials).where(filter).get();
-    if (!material) throw new ApiError(404, "MATERIAL_NOT_FOUND", "This material could not be found.");
-    if (material.status === "needs_ocr_warning") {
+    const space = input.spaceId ? requireSpace(db, input.spaceId) : undefined;
+    const material = input.materialId ? db.select().from(materials).where(eq(materials.id, input.materialId)).get() : undefined;
+    if (input.materialId && !material) throw new ApiError(404, "MATERIAL_NOT_FOUND", "This material could not be found.");
+    if (material?.status === "needs_ocr_warning") {
       throw new ApiError(422, "NEEDS_OCR", "This material needs selectable text. Run optical character recognition or paste the text first.");
     }
-    const chunks = db.select().from(sourceChunks).where(eq(sourceChunks.materialId, material.id))
-      .orderBy(asc(sourceChunks.chunkIndex)).all();
+    const memberIds = input.materialIds && [...new Set(input.materialIds)];
+    const memberFilter = space ? and(eq(materials.spaceId, space.id), memberIds ? inArray(materials.id, memberIds) : undefined) : undefined;
+    const members = space ? db.select().from(materials).where(memberFilter)
+      .orderBy(asc(materials.createdAt), asc(materials.id)).all() : [];
+    if (memberIds && members.length !== memberIds.length) {
+      throw new ApiError(400, "INVALID_SPACE_MATERIALS", "Choose materials that belong to this space.");
+    }
+    const selected = material ? [material] : members.filter((member) => member.status === "ready");
+    if (!selected.length) throw new ApiError(422, "NO_READY_MATERIALS", "This space has no ready materials in the selection.");
+    const chunks = selected.flatMap((source) => db.select().from(sourceChunks)
+      .where(eq(sourceChunks.materialId, source.id)).orderBy(asc(sourceChunks.chunkIndex)).all());
+    const materialsById = space ? Object.fromEntries(selected.map(({ id, title, fileType }) => [id, { title, fileType }])) : undefined;
     const generated = await generateReviewer({
-      chunks, methodType: input.methodType, materialType: material.fileType, maxItems: input.maxItems,
+      chunks, methodType: input.methodType, materialType: selected[0].fileType, maxItems: input.maxItems,
+      materialsById, includeMaterialTitleInCitation: Boolean(space),
     }, input.generationMode, input.allowExternalLlm);
     const now = new Date();
     const reviewerSetId = randomUUID();
     const itemType = itemTypeForMethod[input.methodType];
     db.transaction((tx) => {
-      if (!tx.select({ id: materials.id }).from(materials).where(filter).get()) {
+      if (material && !tx.select({ id: materials.id }).from(materials).where(eq(materials.id, material.id)).get()) {
         throw new ApiError(404, "MATERIAL_NOT_FOUND", "This material could not be found.");
       }
+      const currentSpace = space ? requireSpace(tx, space.id) : undefined;
+      if (currentSpace) {
+        const currentIds = new Set(tx.select({ id: materials.id }).from(materials)
+          .where(and(memberFilter, eq(materials.status, "ready"))).all().map(({ id }) => id));
+        if (selected.some(({ id }) => !currentIds.has(id))) {
+          throw new ApiError(409, "INVALID_SPACE_MATERIALS", "Space materials changed during generation. Try again.");
+        }
+      }
+      const defaultTitle = (material?.title ?? currentSpace?.title ?? "Study Space") + " — " + methodTitle[input.methodType];
+      const title = space && input.title ? sanitizeMaterialTitle(input.title) || defaultTitle : defaultTitle;
       tx.insert(reviewerSets).values({
-        id: reviewerSetId, materialId: material.id, methodType: input.methodType, generationMode: input.generationMode,
+        id: reviewerSetId, materialId: material?.id ?? null, spaceId: space?.id ?? null,
+        methodType: input.methodType, generationMode: input.generationMode,
         privacyScope: generated.privacyScope,
-        title: material.title + " — " + methodTitle[input.methodType], createdAt: now.toISOString(),
+        title, createdAt: now.toISOString(),
       }).run();
       for (const [position, item] of generated.items.entries()) {
         const id = randomUUID();

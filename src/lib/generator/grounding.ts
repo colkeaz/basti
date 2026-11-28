@@ -1,5 +1,5 @@
 import type { MaterialType } from "../validation";
-import type { CandidateItem, GroundedItem, SourceChunk } from "./types";
+import type { CandidateItem, GenerationRequest, GroundedItem, SourceChunk } from "./types";
 
 const matchTokens = /[\p{L}\p{M}\p{N}]+|[$€£¥+−\-*/<>=&%^~√∑∞°±×÷≠≤≥]/gu;
 const tokens = (value: string) => [...value.matchAll(matchTokens)];
@@ -20,15 +20,23 @@ function findQuote(content: string, excerpt: string): string | undefined {
   return content.slice(sourceTokens[exactWords].index, last.index! + last[0].length);
 }
 
-export function locationLabel(chunk: SourceChunk, type: MaterialType): string {
+export function locationLabel(
+  chunk: SourceChunk, fallbackType: MaterialType, materialsById?: GenerationRequest["materialsById"],
+  includeMaterialTitleInCitation = false,
+): string {
+  const material = materialsById?.[chunk.materialId];
+  const type = material?.fileType ?? fallbackType;
   const base = chunk.pageOrSlide == null ? "" : (type === "pptx" ? "Slide " : "Page ") + chunk.pageOrSlide;
-  return [base, chunk.sectionHeading].filter(Boolean).join(" · ") || "Section " + (chunk.chunkIndex + 1);
+  const location = [base, chunk.sectionHeading].filter(Boolean).join(" · ") || "Section " + (chunk.chunkIndex + 1);
+  return includeMaterialTitleInCitation && material ? material.title + " · " + location : location;
 }
 
 export function verifyGrounding(
   candidates: readonly CandidateItem[],
   chunks: readonly SourceChunk[],
   type: MaterialType,
+  materialsById?: GenerationRequest["materialsById"],
+  includeMaterialTitleInCitation = false,
 ): { items: GroundedItem[]; unverifiedCount: number } {
   const byId = new Map(chunks.map((chunk) => [chunk.id, chunk]));
   const items: GroundedItem[] = [];
@@ -40,7 +48,10 @@ export function verifyGrounding(
       unverifiedCount += 1;
       continue;
     }
-    items.push({ ...candidate, quoteExcerpt, locationLabel: locationLabel(chunk, type), groundingStatus: "verified" });
+    items.push({
+      ...candidate, quoteExcerpt, groundingStatus: "verified",
+      locationLabel: locationLabel(chunk, type, materialsById, includeMaterialTitleInCitation),
+    });
   }
   return { items, unverifiedCount };
 }

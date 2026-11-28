@@ -6,7 +6,7 @@
 
 - **Dashboard (`/`):** Overview of due spaced-repetition cards, recent study materials, and quick navigation.
 - **Study Method Discovery (`/discover`):** Five-question diagnostic recommending a ranked evidence-based study stack with cognitive-science citations.
-- **Materials Library (`/library`):** Upload `.pdf`, `.docx`, `.pptx`, `.md`, `.txt`, or pasted raw text, generate grounded reviewers with explicit per-material consent, and delete materials cleanly with cascade cleanup.
+- **Course Spaces & Materials Library (`/library`):** Organize lectures into dedicated Subject/Course Spaces (with an **Unfiled / Quick Notes** fallback and `Move to Space` support), batch-upload multiple `.pdf`, `.docx`, `.pptx`, `.md`, or `.txt` files at once with partial-failure resilience, synthesize a single grounded reviewer across all or a checked subset of lectures in a Space, and hard-delete lectures or Spaces with full SQLite cascade and browser draft cleanup.
 - **Interactive Study Studio (`/study/[sessionId]`):**
   - **Blurting:** Two-phase free-recall writing and concept-gap diff with missed-concept export to FSRS.
   - **Active Recall:** Retrieval quiz with keyboard shortcuts (`Ctrl+Enter` to reveal, `C` citation gate locked until reveal).

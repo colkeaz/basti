@@ -208,3 +208,17 @@ Every recommendation attaches explicit citations from [[05-sources-and-licensing
    - **Missed:** Concept absent from student text.
 3. Optional LLM rubric pass (when opted in) refines paraphrased matches while preserving deterministic `source_chunk_id` citations.
 4. Returns structured diff plus a one-click action to convert any *Missed* concept into a scheduled FSRS flashcard.
+
+---
+
+## v1.1 Addendum: Subject/Course Spaces & Multi-Material Synthesis
+
+- **Schema Extension:** Added `space` (`id`, `title`, `description`, `created_at`), nullable `material.space_id` (`ON DELETE CASCADE`), and nullable `reviewer_set.material_id` + nullable `reviewer_set.space_id` (`CHECK (material_id IS NOT NULL OR space_id IS NOT NULL)`), upgraded in-place on legacy SQLite databases with `PRAGMA foreign_keys = OFF` outside the rebuild transaction and `PRAGMA foreign_key_check` verification before commit.
+- **Spaces & Filing API:**
+  - `GET /api/spaces` & `POST /api/spaces` — list spaces (including full unfiltered `materials: SpaceMaterialOption[]` with per-material chunk counts, up to 50 saved space-level `reviewerSets`, and `unfiledMaterialCount`) and create sanitized spaces.
+  - `PATCH /api/spaces/[id]` & `DELETE /api/spaces/[id]` — rename/update or hard-delete a space inside an immediate transaction returning `{ deleted: true, deletedMaterialIds, deletedReviewerSetIds, deletedStudyItemIds }` (covering cascaded and pruned items across surviving spaces).
+  - `PATCH /api/materials/[id]` — move/assign a lecture between spaces or `"unfiled"` (`{ spaceId: string | null }`).
+  - `DELETE /api/materials/[id]` — returns `{ deleted: true, deletedReviewerSetIds, deletedStudyItemIds }`, pruning uncited `study_item`s in surviving space reviewers and deleting emptied sets.
+- **Multi-Material Grounded Generation & Batch Upload:**
+  - `POST /api/reviewers/generate` accepts either `{ materialId, ... }` (single-material) or `{ spaceId, materialIds?, title?, ... }` (up to 500 selected lectures in that space). Chunks are interleaved round-robin across selected materials (`interleaveChunksByMaterial`) before offline or LLM synthesis, and citations prefix `[Material Title] · ` alongside each file's native `Page` / `Slide` label.
+  - `BatchUploadPanel` supports multi-file selection and drag-and-drop with a component-scoped global concurrency ceiling of `2` (`POST /api/materials` per file) for partial-failure resilience and Vercel `4.5 MB` request-body compatibility.

@@ -4,27 +4,34 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import * as schema from "./schema";
 
+const reviewerSetColumns = `(
+  id TEXT PRIMARY KEY NOT NULL, material_id TEXT REFERENCES material(id) ON DELETE CASCADE,
+  space_id TEXT REFERENCES space(id) ON DELETE CASCADE,
+  method_type TEXT NOT NULL, generation_mode TEXT NOT NULL, privacy_scope TEXT NOT NULL DEFAULT 'local',
+  title TEXT NOT NULL, created_at TEXT NOT NULL,
+  CHECK (material_id IS NOT NULL OR space_id IS NOT NULL)
+)`;
+
 const bootstrap = `
 CREATE TABLE IF NOT EXISTS study_profile (id TEXT PRIMARY KEY NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS diagnostic_result (
   id TEXT PRIMARY KEY NOT NULL, profile_id TEXT NOT NULL REFERENCES study_profile(id) ON DELETE CASCADE,
   input_json TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS space (
+  id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS material (
   id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, file_type TEXT NOT NULL, file_size_bytes INTEGER NOT NULL,
   sha256_hash TEXT NOT NULL, status TEXT NOT NULL, page_count INTEGER, warnings_json TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL, space_id TEXT REFERENCES space(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS source_chunk (
   id TEXT PRIMARY KEY NOT NULL, material_id TEXT NOT NULL REFERENCES material(id) ON DELETE CASCADE,
   chunk_index INTEGER NOT NULL, page_or_slide INTEGER, section_heading TEXT, char_start INTEGER NOT NULL,
   char_end INTEGER NOT NULL, content TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS reviewer_set (
-  id TEXT PRIMARY KEY NOT NULL, material_id TEXT NOT NULL REFERENCES material(id) ON DELETE CASCADE,
-  method_type TEXT NOT NULL, generation_mode TEXT NOT NULL, privacy_scope TEXT NOT NULL DEFAULT 'local',
-  title TEXT NOT NULL, created_at TEXT NOT NULL
-);
+CREATE TABLE IF NOT EXISTS reviewer_set ${reviewerSetColumns};
 CREATE TABLE IF NOT EXISTS study_item (
   id TEXT PRIMARY KEY NOT NULL, reviewer_set_id TEXT NOT NULL REFERENCES reviewer_set(id) ON DELETE CASCADE,
   position INTEGER NOT NULL, item_type TEXT NOT NULL, prompt TEXT NOT NULL, answer TEXT NOT NULL,
@@ -68,14 +75,42 @@ function openDatabase() {
   const sqlite = new Database(path);
   try {
     sqlite.pragma("journal_mode = WAL");
-    sqlite.pragma("foreign_keys = ON");
-    sqlite.transaction(() => {
-      sqlite.exec(bootstrap);
-      const columns = sqlite.pragma("table_info(reviewer_set)") as { name: string }[];
-      if (!columns.some(({ name }) => name === "privacy_scope")) {
-        sqlite.exec("ALTER TABLE reviewer_set ADD COLUMN privacy_scope TEXT NOT NULL DEFAULT 'local'");
-      }
-    }).immediate();
+    // Disabling cascades must happen outside the transaction when replacing the parent table.
+    sqlite.pragma("foreign_keys = OFF");
+    try {
+      sqlite.transaction(() => {
+        sqlite.exec(bootstrap);
+        const materialColumns = sqlite.pragma("table_info(material)") as { name: string }[];
+        if (!materialColumns.some(({ name }) => name === "space_id")) {
+          sqlite.exec("ALTER TABLE material ADD COLUMN space_id TEXT REFERENCES space(id) ON DELETE CASCADE");
+        }
+        const columns = sqlite.pragma("table_info(reviewer_set)") as { name: string; notnull: number }[];
+        const hasSpace = columns.some(({ name }) => name === "space_id");
+        const hasPrivacy = columns.some(({ name }) => name === "privacy_scope");
+        if (!hasSpace || columns.some(({ name, notnull }) => name === "material_id" && notnull === 1)) {
+          sqlite.exec(`
+            CREATE TABLE reviewer_set_next ${reviewerSetColumns};
+            INSERT INTO reviewer_set_next (id, material_id, space_id, method_type, generation_mode, privacy_scope, title, created_at)
+              SELECT id, material_id, ${hasSpace ? "space_id" : "NULL"}, method_type, generation_mode,
+                ${hasPrivacy ? "privacy_scope" : "'local'"}, title, created_at FROM reviewer_set;
+            DROP TABLE reviewer_set;
+            ALTER TABLE reviewer_set_next RENAME TO reviewer_set;
+          `);
+          if ((sqlite.pragma("foreign_key_check") as unknown[]).length) {
+            throw new Error("The reviewer set migration failed its foreign key check.");
+          }
+        } else if (!hasPrivacy) {
+          sqlite.exec("ALTER TABLE reviewer_set ADD COLUMN privacy_scope TEXT NOT NULL DEFAULT 'local'");
+        }
+        sqlite.exec(`
+          CREATE INDEX IF NOT EXISTS material_space_idx ON material(space_id);
+          CREATE INDEX IF NOT EXISTS reviewer_material_idx ON reviewer_set(material_id);
+          CREATE INDEX IF NOT EXISTS reviewer_space_idx ON reviewer_set(space_id);
+        `);
+      }).immediate();
+    } finally {
+      sqlite.pragma("foreign_keys = ON");
+    }
     return drizzle(sqlite, { schema });
   } catch (error) {
     sqlite.close();

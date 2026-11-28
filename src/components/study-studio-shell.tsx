@@ -101,11 +101,17 @@ export function StudyStudioShell({ sessionId }: { sessionId: string }) {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border-hairline pb-5">
         <div className="space-y-2">
           <Link
-            href="/library"
+            href={
+              detail.set.spaceId
+                ? `/library?space=${encodeURIComponent(detail.set.spaceId)}`
+                : "/library"
+            }
             className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink"
           >
             <ArrowLeft weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-            Back to Library
+            {detail.set.spaceId
+              ? `Back to ${detail.set.spaceTitle ?? "Space"}`
+              : "Back to Library"}
           </Link>
           <h1 className="font-editorial text-3xl font-medium text-ink">
             {detail.set.title}
@@ -125,6 +131,18 @@ export function StudyStudioShell({ sessionId }: { sessionId: string }) {
                 </StatusPill>
               );
             })()}
+            {detail.set.sourceMaterialTitles.length > 0 && (
+              <span
+                title={detail.set.sourceMaterialTitles.join(" · ")}
+                className="inline-flex"
+              >
+                <StatusPill tone="citation">
+                  {detail.set.sourceMaterialTitles.length === 1
+                    ? detail.set.sourceMaterialTitles[0]
+                    : `Synthesized from ${detail.set.sourceMaterialTitles.length} lectures`}
+                </StatusPill>
+              </span>
+            )}
             <span className="font-mono text-xs text-ink-muted tabular-nums">
               {detail.items.length} grounded item
               {detail.items.length === 1 ? "" : "s"}

@@ -109,7 +109,9 @@ describe("Ollama reviewer generation", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(generateReviewer({ ...request, chunks }, "llm", true)).resolves.toEqual({
+    const title = "學😀 Notes";
+    const materialsById = { [chunk.materialId]: { title, fileType: "pdf" as const } };
+    await expect(generateReviewer({ ...request, chunks, materialsById }, "llm", true)).resolves.toEqual({
       items: [],
       unverifiedCount: 0,
       privacyScope: "local",
@@ -119,10 +121,11 @@ describe("Ollama reviewer generation", () => {
     const { messages } = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
     expect(messages.reduce((bytes, message) => bytes + Buffer.byteLength(message.content), 0))
       .toBeLessThanOrEqual(4_000);
-    const { sources } = JSON.parse(messages[1].content) as { sources: { id: string; content: string }[] };
+    const { sources } = JSON.parse(messages[1].content) as { sources: { id: string; sourceTitle: string; content: string }[] };
     expect(sources.length).toBeGreaterThan(1);
     expect(sources.length).toBeLessThan(chunks.length);
     for (const source of sources) {
+      expect(source.sourceTitle).toBe(title);
       expect(chunks.find(({ id }) => id === source.id)?.content.startsWith(source.content)).toBe(true);
       expect(source.content).not.toMatch(/[\uD800-\uDBFF]$/u);
     }

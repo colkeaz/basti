@@ -1,4 +1,5 @@
-import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { PrivacyScope } from "@/lib/dto";
 import type { DiagnosticInput, GenerationMode, ItemType, MaterialType, SrsAlgorithm, StudyMethodType } from "@/lib/validation";
 
@@ -15,8 +16,16 @@ export const diagnosticResults = sqliteTable("diagnostic_result", {
   createdAt: text("created_at").notNull(),
 }, (table) => [index("diagnostic_profile_idx").on(table.profileId)]);
 
+export const spaces = sqliteTable("space", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+});
+
 export const materials = sqliteTable("material", {
   id: text("id").primaryKey(),
+  spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
   title: text("title").notNull(),
   fileType: text("file_type").$type<MaterialType>().notNull(),
   fileSizeBytes: integer("file_size_bytes").notNull(),
@@ -25,7 +34,7 @@ export const materials = sqliteTable("material", {
   pageCount: integer("page_count"),
   warnings: text("warnings_json", { mode: "json" }).$type<string[]>().notNull(),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => [index("material_space_idx").on(table.spaceId)]);
 
 export const sourceChunks = sqliteTable("source_chunk", {
   id: text("id").primaryKey(),
@@ -40,13 +49,18 @@ export const sourceChunks = sqliteTable("source_chunk", {
 
 export const reviewerSets = sqliteTable("reviewer_set", {
   id: text("id").primaryKey(),
-  materialId: text("material_id").notNull().references(() => materials.id, { onDelete: "cascade" }),
+  materialId: text("material_id").references(() => materials.id, { onDelete: "cascade" }),
+  spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
   methodType: text("method_type").$type<StudyMethodType>().notNull(),
   generationMode: text("generation_mode").$type<GenerationMode>().notNull(),
   privacyScope: text("privacy_scope").$type<PrivacyScope>().notNull().default("local"),
   title: text("title").notNull(),
   createdAt: text("created_at").notNull(),
-}, (table) => [index("reviewer_material_idx").on(table.materialId)]);
+}, (table) => [
+  index("reviewer_material_idx").on(table.materialId),
+  index("reviewer_space_idx").on(table.spaceId),
+  check("reviewer_has_source", sql`${table.materialId} IS NOT NULL OR ${table.spaceId} IS NOT NULL`),
+]);
 
 export const studyItems = sqliteTable("study_item", {
   id: text("id").primaryKey(),

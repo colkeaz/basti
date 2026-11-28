@@ -1,45 +1,50 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import * as Tabs from "@radix-ui/react-tabs";
 import {
   ArrowRight,
-  CloudArrowUp,
+  Books,
+  CaretDown,
+  CaretUp,
   DownloadSimple,
   FileText,
+  FolderOpen,
+  FolderPlus,
   MagnifyingGlass,
-  NotePencil,
+  PencilSimple,
   ShieldCheck,
   Sparkle,
   Trash,
+  Tray,
   WarningCircle,
-  CaretDown,
-  CaretUp,
-  Books,
 } from "@phosphor-icons/react";
 import {
   AlertBanner,
   Button,
   Card,
   EmptyState,
-  ProgressBar,
   StatusPill,
 } from "@/components/ui/primitives";
 import { setGlobalPrivacyMode } from "@/components/nav-header";
+import {
+  BatchUploadPanel,
+  formatBytes,
+} from "@/components/batch-upload-panel";
+import { SpaceReviewerGenerator } from "@/components/space-reviewer-generator";
 import type {
   DeleteMaterialResponse,
+  DeleteSpaceResponse,
   GenerateReviewerResponse,
   GenerationMode,
   MaterialRecord,
   ReviewerSetSummary,
+  SpacesResponse,
+  SpaceSummary,
   StudyMethodType,
 } from "@/components/types";
-
-const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
-const ACCEPTED_EXTS = ".pdf,.docx,.pptx,.md,.txt";
 
 const METHOD_META: Record<
   StudyMethodType,
@@ -59,39 +64,46 @@ const METHOD_META: Record<
   },
 };
 
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function sanitizeDisplayName(raw: string, fallback = "Uploaded Material"): string {
-  const cleaned = raw
-    .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")
-    .replace(/[\\/]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return cleaned.length > 0 ? cleaned.slice(0, 200) : fallback;
-}
-
-function clearMaterialDrafts(setIds: Iterable<string>) {
+function clearMaterialDrafts(
+  setIds: Iterable<string>,
+  itemIds?: Iterable<string>
+) {
   try {
     const idList = [...new Set(setIds)].filter(Boolean);
-    if (idList.length === 0) return;
+    const itemIdSet = new Set(
+      itemIds ? [...itemIds].filter(Boolean) : []
+    );
+    if (idList.length === 0 && itemIdSet.size === 0) return;
 
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i);
       if (!key) continue;
+
+      let matched = false;
       for (const setId of idList) {
         if (
           key === `basti:blurt-draft:${setId}` ||
           key.startsWith(`basti:recall-draft:${setId}:`)
         ) {
-          keysToRemove.push(key);
+          matched = true;
           break;
         }
+      }
+
+      if (!matched && itemIdSet.size > 0 && key.startsWith("basti:recall-draft:")) {
+        const suffix = key.slice("basti:recall-draft:".length);
+        const sepIdx = suffix.indexOf(":");
+        if (sepIdx !== -1) {
+          const itemId = suffix.slice(sepIdx + 1);
+          if (itemIdSet.has(itemId)) {
+            matched = true;
+          }
+        }
+      }
+
+      if (matched) {
+        keysToRemove.push(key);
       }
     }
     for (const key of keysToRemove) {
@@ -103,7 +115,9 @@ function clearMaterialDrafts(setIds: Iterable<string>) {
 }
 
 export function LibraryWorkspace() {
+  const router = useRouter();
   const searchParams = useSearchParams();
+  const spaceParam = searchParams.get("space");
   const recommendedParam = searchParams.get("recommended");
   const initialMethod: StudyMethodType =
     recommendedParam === "blurting" ||
@@ -112,25 +126,41 @@ export function LibraryWorkspace() {
       ? recommendedParam
       : "blurting";
 
-  const [inputTab, setInputTab] = useState<"upload" | "paste">("upload");
-  const [dragActive, setDragActive] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Spaces state
+  const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
+  const [unfiledCount, setUnfiledCount] = useState(0);
+  const [spacesLoaded, setSpacesLoaded] = useState(false);
+  const [selectedSpaceKey, setSelectedSpaceKey] = useState<string>(
+    spaceParam || "unfiled"
+  );
 
-  const [pasteTitle, setPasteTitle] = useState("");
-  const [pasteText, setPasteText] = useState("");
+  // Create Space dialog
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newSpaceTitle, setNewSpaceTitle] = useState("");
+  const [newSpaceDesc, setNewSpaceDesc] = useState("");
+  const [creatingSpace, setCreatingSpace] = useState(false);
+  const [spaceActionError, setSpaceActionError] = useState<string | null>(null);
 
-  const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [scannedWarning, setScannedWarning] = useState<string | null>(null);
-  const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+  // Edit Space dialog
+  const [editOpen, setEditOpen] = useState(false);
+  const [editSpaceTitle, setEditSpaceTitle] = useState("");
+  const [editSpaceDesc, setEditSpaceDesc] = useState("");
+  const [savingSpace, setSavingSpace] = useState(false);
 
+  // Delete Space dialog
+  const [deleteSpaceTarget, setDeleteSpaceTarget] =
+    useState<SpaceSummary | null>(null);
+  const [deletingSpace, setDeletingSpace] = useState(false);
+
+  // Materials state
   const [materials, setMaterials] = useState<MaterialRecord[]>([]);
   const [loadingMaterials, setLoadingMaterials] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [movingMaterialId, setMovingMaterialId] = useState<string | null>(null);
 
-  const [expandedMaterialId, setExpandedMaterialId] = useState<string | null>(
+  const [expandedChunksId, setExpandedChunksId] = useState<string | null>(null);
+  const [expandedSingleGenId, setExpandedSingleGenId] = useState<string | null>(
     null
   );
 
@@ -153,148 +183,286 @@ export function LibraryWorkspace() {
   } | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
 
-  // Hard delete confirmation modal
+  // Hard delete material confirmation modal
   const [deleteTarget, setDeleteTarget] = useState<MaterialRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const fetchMaterials = useCallback(async (query = "") => {
-    setLoadingMaterials(true);
-    setLoadError(null);
+  const activeSpace = useMemo(
+    () =>
+      selectedSpaceKey === "unfiled"
+        ? null
+        : spaces.find((s) => s.id === selectedSpaceKey) ?? null,
+    [selectedSpaceKey, spaces]
+  );
+
+  const selectSpace = useCallback(
+    (key: string) => {
+      setMaterials([]);
+      setSelectedSpaceKey(key);
+      const next = new URLSearchParams(searchParams.toString());
+      next.set("space", key);
+      router.replace(`/library?${next.toString()}`, { scroll: false });
+    },
+    [router, searchParams]
+  );
+
+  const fetchSpaces = useCallback(async (): Promise<SpacesResponse | null> => {
     try {
-      const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
-      const res = await fetch(`/api/materials${qs}`);
+      const res = await fetch("/api/spaces");
       if (!res.ok) {
-        throw new Error(`Failed to load materials (${res.status})`);
+        throw new Error(`Failed to load spaces (${res.status})`);
       }
-      const data = await res.json();
-      setMaterials(Array.isArray(data?.materials) ? data.materials : []);
+      const data = (await res.json()) as SpacesResponse;
+      const list = Array.isArray(data?.spaces) ? data.spaces : [];
+      setSpaces(list);
+      setUnfiledCount(data?.unfiledMaterialCount ?? 0);
+      setSpacesLoaded(true);
+      return {
+        spaces: list,
+        totalCount: data?.totalCount ?? list.length,
+        unfiledMaterialCount: data?.unfiledMaterialCount ?? 0,
+      };
     } catch (err) {
       setLoadError(
-        err instanceof Error ? err.message : "Unable to load local library."
+        err instanceof Error ? err.message : "Unable to load Course Spaces."
       );
-    } finally {
-      setLoadingMaterials(false);
+      setSpacesLoaded(true);
+      return null;
     }
   }, []);
 
+  const fetchMaterials = useCallback(
+    async (spaceKey: string, query = "") => {
+      setLoadingMaterials(true);
+      setLoadError(null);
+      try {
+        const params = new URLSearchParams();
+        params.set("spaceId", spaceKey);
+        if (query.trim()) {
+          params.set("q", query.trim());
+        }
+        const res = await fetch(`/api/materials?${params.toString()}`);
+        if (!res.ok) {
+          throw new Error(`Failed to load materials (${res.status})`);
+        }
+        const data = await res.json();
+        setMaterials(Array.isArray(data?.materials) ? data.materials : []);
+      } catch (err) {
+        setLoadError(
+          err instanceof Error ? err.message : "Unable to load local library."
+        );
+      } finally {
+        setLoadingMaterials(false);
+      }
+    },
+    []
+  );
+
+  // Initial load of Spaces + resolve default active selection
   useEffect(() => {
-    void fetchMaterials();
-  }, [fetchMaterials]);
+    let cancelled = false;
+    void (async () => {
+      const res = await fetchSpaces();
+      if (cancelled || !res) return;
 
-  const handleFileSubmit = async (file: File) => {
-    setUploadError(null);
-    setScannedWarning(null);
-    setUploadSuccess(null);
+      if (spaceParam) {
+        if (
+          spaceParam === "unfiled" ||
+          res.spaces.some((s) => s.id === spaceParam)
+        ) {
+          setSelectedSpaceKey(spaceParam);
+        } else {
+          setSelectedSpaceKey(res.spaces[0]?.id ?? "unfiled");
+        }
+      } else {
+        setSelectedSpaceKey(res.spaces[0]?.id ?? "unfiled");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchSpaces, spaceParam]);
 
-    if (file.size > MAX_FILE_BYTES) {
-      setUploadError(
-        `File exceeds the 25 MB limit (${formatBytes(file.size)}). Split chapters into smaller files before uploading.`
-      );
+  // Load materials whenever selected space changes
+  useEffect(() => {
+    if (!spacesLoaded) return;
+    void fetchMaterials(selectedSpaceKey, searchQuery);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSpaceKey, spacesLoaded]);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([
+      fetchSpaces(),
+      fetchMaterials(selectedSpaceKey, searchQuery),
+    ]);
+  }, [fetchMaterials, fetchSpaces, searchQuery, selectedSpaceKey]);
+
+  const handleCreateSpace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSpaceActionError(null);
+    if (!newSpaceTitle.trim()) {
+      setSpaceActionError("Enter a title for the new Space.");
       return;
     }
 
-    const safeFileName = sanitizeDisplayName(file.name, "Uploaded File");
-    const safeTitle = sanitizeDisplayName(
-      safeFileName.replace(/\.[^.]+$/, ""),
-      "Uploaded Material"
-    );
-
-    setUploading(true);
-    setUploadProgress(25);
-
+    setCreatingSpace(true);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("title", safeTitle);
-
-      setUploadProgress(55);
-      const res = await fetch("/api/materials", {
+      const res = await fetch("/api/spaces", {
         method: "POST",
-        body: formData,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: newSpaceTitle.trim(),
+          description: newSpaceDesc.trim(),
+        }),
       });
-
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(
           typeof data?.error === "string"
             ? data.error
-            : `Upload failed (${res.status})`
+            : `Could not create Space (${res.status})`
         );
       }
 
-      setUploadProgress(100);
-      const warnings: string[] = Array.isArray(data?.warnings)
-        ? data.warnings
-        : [];
-      if (data?.status === "needs_ocr_warning" || warnings.length > 0) {
-        setScannedWarning(
-          warnings[0] ||
-            "This PDF has very little selectable text and may be a scanned image. Paste the chapter text directly or run OCR before generating reviewers."
-        );
-      } else {
-        setUploadSuccess(
-          `Ingested "${safeFileName}" (${data.chunkCount ?? 0} citation-anchored chunks).`
-        );
+      setNewSpaceTitle("");
+      setNewSpaceDesc("");
+      setCreateOpen(false);
+      await fetchSpaces();
+      if (typeof data?.id === "string") {
+        selectSpace(data.id);
       }
-      await fetchMaterials(searchQuery);
     } catch (err) {
-      setUploadError(
-        err instanceof Error ? err.message : "Could not parse uploaded file."
+      setSpaceActionError(
+        err instanceof Error ? err.message : "Could not create Space."
       );
     } finally {
-      setUploading(false);
-      setTimeout(() => setUploadProgress(0), 400);
+      setCreatingSpace(false);
     }
   };
 
-  const handlePasteSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setUploadError(null);
-    setScannedWarning(null);
-    setUploadSuccess(null);
+  const openEditSpaceDialog = (space: SpaceSummary) => {
+    setEditSpaceTitle(space.title);
+    setEditSpaceDesc(space.description);
+    setSpaceActionError(null);
+    setEditOpen(true);
+  };
 
-    if (!pasteText.trim()) {
-      setUploadError("Paste lecture notes or chapter text before saving.");
+  const handleSaveSpaceEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSpace) return;
+    setSpaceActionError(null);
+
+    if (!editSpaceTitle.trim()) {
+      setSpaceActionError("Space title cannot be empty.");
       return;
     }
 
-    setUploading(true);
-    setUploadProgress(40);
+    setSavingSpace(true);
     try {
-      const formData = new FormData();
-      formData.append(
-        "title",
-        sanitizeDisplayName(pasteTitle, "Pasted Lecture Notes")
-      );
-      formData.append("rawText", pasteText.trim());
-
-      const res = await fetch("/api/materials", {
-        method: "POST",
-        body: formData,
+      const res = await fetch(`/api/spaces/${activeSpace.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: editSpaceTitle.trim(),
+          description: editSpaceDesc.trim(),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(
           typeof data?.error === "string"
             ? data.error
-            : `Could not ingest pasted notes (${res.status})`
+            : `Could not update Space (${res.status})`
         );
       }
-
-      setUploadProgress(100);
-      setPasteTitle("");
-      setPasteText("");
-      setUploadSuccess(
-        `Saved pasted notes locally (${data.chunkCount ?? 0} citation-anchored chunks).`
-      );
-      await fetchMaterials(searchQuery);
+      setEditOpen(false);
+      await fetchSpaces();
     } catch (err) {
-      setUploadError(
-        err instanceof Error ? err.message : "Could not ingest pasted notes."
+      setSpaceActionError(
+        err instanceof Error ? err.message : "Could not update Space."
       );
     } finally {
-      setUploading(false);
-      setTimeout(() => setUploadProgress(0), 400);
+      setSavingSpace(false);
+    }
+  };
+
+  const handleConfirmDeleteSpace = async () => {
+    if (!deleteSpaceTarget) return;
+    setDeletingSpace(true);
+    try {
+      const res = await fetch(`/api/spaces/${deleteSpaceTarget.id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        throw new Error(`Delete Space failed (${res.status})`);
+      }
+      const data = (await res
+        .json()
+        .catch(() => ({}))) as Partial<DeleteSpaceResponse>;
+      const returnedSetIds = Array.isArray(data?.deletedReviewerSetIds)
+        ? data.deletedReviewerSetIds.filter(
+            (id): id is string => typeof id === "string"
+          )
+        : [];
+      const returnedItemIds = Array.isArray(data?.deletedStudyItemIds)
+        ? data.deletedStudyItemIds.filter(
+            (id): id is string => typeof id === "string"
+          )
+        : [];
+      const loadedSpaceSetIds = (deleteSpaceTarget.reviewerSets ?? []).map(
+        (s) => s.id
+      );
+      const loadedMatSetIds = materials
+        .filter((m) => m.spaceId === deleteSpaceTarget.id)
+        .flatMap((m) => (m.reviewerSets ?? []).map((s) => s.id));
+      clearMaterialDrafts(
+        [...returnedSetIds, ...loadedSpaceSetIds, ...loadedMatSetIds],
+        returnedItemIds
+      );
+
+      const deletedId = deleteSpaceTarget.id;
+      setDeleteSpaceTarget(null);
+      const updated = await fetchSpaces();
+      const remaining = (updated?.spaces ?? []).filter(
+        (s) => s.id !== deletedId
+      );
+      selectSpace(remaining[0]?.id ?? "unfiled");
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : "Could not delete Space."
+      );
+    } finally {
+      setDeletingSpace(false);
+    }
+  };
+
+  const handleMoveMaterial = async (
+    material: MaterialRecord,
+    targetSpaceId: string | null
+  ) => {
+    setMovingMaterialId(material.id);
+    setLoadError(null);
+    try {
+      const res = await fetch(`/api/materials/${material.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ spaceId: targetSpaceId }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(
+          typeof data?.error === "string"
+            ? data.error
+            : `Could not move lecture (${res.status})`
+        );
+      }
+      await refreshAll();
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : "Could not move lecture."
+      );
+    } finally {
+      setMovingMaterialId(null);
     }
   };
 
@@ -339,7 +507,6 @@ export function LibraryWorkspace() {
         );
       }
 
-      // Only update the persistent privacy badge after generation succeeds, driven by backend privacyScope
       const resolvedScope =
         data.privacyScope === "external" ? "external" : "local";
       setGlobalPrivacyMode(resolvedScope);
@@ -351,7 +518,7 @@ export function LibraryWorkspace() {
         unverifiedCount: data.unverifiedCount ?? 0,
         methodType,
       });
-      await fetchMaterials(searchQuery);
+      await refreshAll();
     } catch (err) {
       setGenerateError(
         err instanceof Error ? err.message : "Could not generate reviewer."
@@ -361,7 +528,7 @@ export function LibraryWorkspace() {
     }
   };
 
-  const handleConfirmDelete = async () => {
+  const handleConfirmDeleteMaterial = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
@@ -371,16 +538,23 @@ export function LibraryWorkspace() {
       if (!res.ok) {
         throw new Error(`Delete failed (${res.status})`);
       }
-      const data = (await res.json().catch(() => ({}))) as Partial<DeleteMaterialResponse>;
+      const data = (await res
+        .json()
+        .catch(() => ({}))) as Partial<DeleteMaterialResponse>;
       const returnedSetIds = Array.isArray(data?.deletedReviewerSetIds)
         ? data.deletedReviewerSetIds.filter(
             (id): id is string => typeof id === "string"
           )
         : [];
+      const returnedItemIds = Array.isArray(data?.deletedStudyItemIds)
+        ? data.deletedStudyItemIds.filter(
+            (id): id is string => typeof id === "string"
+          )
+        : [];
       const loadedSetIds = (deleteTarget.reviewerSets ?? []).map((s) => s.id);
-      clearMaterialDrafts([...returnedSetIds, ...loadedSetIds]);
+      clearMaterialDrafts([...returnedSetIds, ...loadedSetIds], returnedItemIds);
       setDeleteTarget(null);
-      await fetchMaterials(searchQuery);
+      await refreshAll();
     } catch (err) {
       setLoadError(
         err instanceof Error ? err.message : "Could not delete material."
@@ -391,200 +565,142 @@ export function LibraryWorkspace() {
   };
 
   return (
-    <div className="space-y-10">
-      {/* Ingestion Card with accessible Radix Tabs */}
-      <Card padding="lg" className="space-y-5">
-        <Tabs.Root
-          value={inputTab}
-          onValueChange={(value) => setInputTab(value as "upload" | "paste")}
-          className="space-y-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline pb-4">
-            <div>
+    <div className="space-y-8">
+      {/* Space Switcher Strip */}
+      <section aria-label="Course Spaces" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs font-medium uppercase tracking-[0.06em] text-ink-muted">
+            Course Spaces
+          </p>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              setSpaceActionError(null);
+              setCreateOpen(true);
+            }}
+          >
+            <FolderPlus weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
+            New Space
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {spaces.map((space) => {
+            const active = selectedSpaceKey === space.id;
+            return (
+              <button
+                key={space.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => selectSpace(space.id)}
+                className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-left text-xs transition-colors ${
+                  active
+                    ? "border-ink bg-surface font-medium text-ink"
+                    : "border-border-hairline bg-canvas text-ink-muted hover:border-border-strong hover:text-ink"
+                }`}
+              >
+                <FolderOpen weight="bold" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="max-w-[180px] truncate">{space.title}</span>
+                <span className="font-mono text-[11px] opacity-80 tabular-nums">
+                  {space.materialCount}L · {space.reviewerSetCount}R
+                </span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            aria-pressed={selectedSpaceKey === "unfiled"}
+            onClick={() => selectSpace("unfiled")}
+            className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-left text-xs transition-colors ${
+              selectedSpaceKey === "unfiled"
+                ? "border-ink bg-surface font-medium text-ink"
+                : "border-border-hairline bg-canvas text-ink-muted hover:border-border-strong hover:text-ink"
+            }`}
+          >
+            <Tray weight="bold" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Unfiled / Quick Notes</span>
+            <span className="font-mono text-[11px] opacity-80 tabular-nums">
+              {unfiledCount}
+            </span>
+          </button>
+        </div>
+      </section>
+
+      {/* Active Space Header */}
+      {activeSpace && (
+        <Card padding="md" className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-editorial text-2xl font-medium text-ink">
-                Ingest Study Material
+                {activeSpace.title}
               </h2>
-              <p className="mt-1 text-xs text-ink-muted">
-                Parsed locally into page- and section-anchored chunks. Files never
-                leave your machine by default.
-              </p>
+              <StatusPill tone="neutral">
+                {activeSpace.materialCount} lecture
+                {activeSpace.materialCount === 1 ? "" : "s"}
+              </StatusPill>
+              <StatusPill tone="citation">
+                {activeSpace.reviewerSetCount} reviewer
+                {activeSpace.reviewerSetCount === 1 ? "" : "s"}
+              </StatusPill>
             </div>
-            <Tabs.List
-              aria-label="Material input mode"
-              className="inline-flex rounded-md border border-border-hairline bg-canvas p-0.5"
-            >
-              <Tabs.Trigger
-                value="upload"
-                className="inline-flex items-center gap-1.5 rounded border border-transparent px-3 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:text-ink data-[state=active]:border-border-hairline data-[state=active]:bg-surface data-[state=active]:text-ink"
-              >
-                <CloudArrowUp weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-                Upload File
-              </Tabs.Trigger>
-              <Tabs.Trigger
-                value="paste"
-                className="inline-flex items-center gap-1.5 rounded border border-transparent px-3 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:text-ink data-[state=active]:border-border-hairline data-[state=active]:bg-surface data-[state=active]:text-ink"
-              >
-                <NotePencil weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-                Paste Lecture Notes
-              </Tabs.Trigger>
-            </Tabs.List>
+            {activeSpace.description ? (
+              <p className="prose-measure text-sm text-ink-muted">
+                {activeSpace.description}
+              </p>
+            ) : (
+              <p className="text-xs text-ink-muted">
+                {activeSpace.chunkCount} citation-anchored chunks across{" "}
+                {activeSpace.readyMaterialCount} ready lecture
+                {activeSpace.readyMaterialCount === 1 ? "" : "s"}.
+              </p>
+            )}
           </div>
 
-          {uploading && (
-            <div className="space-y-2" aria-live="polite">
-              <div className="flex items-center justify-between text-xs text-ink-muted">
-                <span>Validating file signature and extracting provenance chunks...</span>
-                <span className="font-mono tabular-nums">{uploadProgress}%</span>
-              </div>
-              <ProgressBar value={uploadProgress} label="Parsing study material" />
-            </div>
-          )}
-
-          {uploadError && (
-            <AlertBanner
-              tone="error"
-              title="Ingestion error"
-              description={uploadError}
-            />
-          )}
-
-          {scannedWarning && (
-            <AlertBanner
-              tone="warning"
-              title="Low-text / Scanned PDF detected"
-              description={scannedWarning}
-              action={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setInputTab("paste")}
-                >
-                  Switch to Paste Fallback
-                </Button>
-              }
-            />
-          )}
-
-          {uploadSuccess && (
-            <AlertBanner tone="success" title={uploadSuccess} />
-          )}
-
-          <Tabs.Content value="upload" className="focus:outline-none">
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragActive(true);
-              }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragActive(false);
-                const file = e.dataTransfer.files?.[0];
-                if (file) void handleFileSubmit(file);
-              }}
-              className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-10 text-center transition-colors ${
-                dragActive
-                  ? "border-ink bg-surface-subtle"
-                  : "border-border-control bg-canvas"
-              }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => openEditSpaceDialog(activeSpace)}
             >
-              <CloudArrowUp
-                weight="bold"
-                className="h-7 w-7 text-ink-muted"
-                aria-hidden="true"
-              />
-              <p className="mt-3 text-sm font-medium text-ink">
-                Drop .pdf, .docx, .pptx, .md, or .txt here
-              </p>
-              <p className="mt-1 text-xs text-ink-muted">
-                Max 25 MB / 300 pages. Magic-byte verified locally.
-              </p>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept={ACCEPTED_EXTS}
-                className="sr-only"
-                aria-label="Choose study material file"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    void handleFileSubmit(file);
-                    e.target.value = "";
-                  }
-                }}
-              />
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={uploading}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  Choose File
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setInputTab("paste")}
-                >
-                  Paste Lecture Notes Instead
-                </Button>
-              </div>
-            </div>
-          </Tabs.Content>
+              <PencilSimple weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
+              Rename / Edit
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => setDeleteSpaceTarget(activeSpace)}
+            >
+              <Trash weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
+              Delete Space
+            </Button>
+          </div>
+        </Card>
+      )}
 
-          <Tabs.Content value="paste" className="focus:outline-none">
-            <form onSubmit={handlePasteSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="paste-title"
-                  className="block text-xs font-medium uppercase tracking-[0.05em] text-ink-muted"
-                >
-                  Material Title
-                </label>
-                <input
-                  id="paste-title"
-                  type="text"
-                  value={pasteTitle}
-                  onChange={(e) => setPasteTitle(e.target.value)}
-                  placeholder="e.g., Biology Ch. 4 — Cellular Respiration"
-                  className="w-full rounded-md border border-border-control bg-canvas px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:outline-none"
-                />
-              </div>
+      {/* Multi-File Batch Upload & Paste Panel */}
+      <BatchUploadPanel
+        spaceId={activeSpace?.id ?? null}
+        spaceTitle={activeSpace?.title ?? null}
+        onBatchComplete={refreshAll}
+      />
 
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="paste-content"
-                  className="block text-xs font-medium uppercase tracking-[0.05em] text-ink-muted"
-                >
-                  Lecture Notes or Chapter Text (Markdown headings supported)
-                </label>
-                <textarea
-                  id="paste-content"
-                  rows={7}
-                  value={pasteText}
-                  onChange={(e) => setPasteText(e.target.value)}
-                  placeholder="# Glycolysis&#10;Glycolysis occurs in the cytoplasm and breaks glucose into two pyruvate molecules..."
-                  className="w-full rounded-md border border-border-control bg-canvas p-3 text-sm leading-relaxed text-ink placeholder:text-ink-muted focus:border-ink focus:outline-none"
-                />
-              </div>
+      {/* Primary Space Reviewer Synthesis Card (inside an active Space) */}
+      {activeSpace && (
+        <SpaceReviewerGenerator
+          space={activeSpace}
+          materials={
+            activeSpace.materials?.length
+              ? activeSpace.materials
+              : materials.filter((m) => m.spaceId === activeSpace.id)
+          }
+          initialMethod={initialMethod}
+          onGenerated={refreshAll}
+        />
+      )}
 
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs text-ink-muted tabular-nums">
-                  {pasteText.trim()
-                    ? `${pasteText.trim().split(/\s+/).length} words`
-                    : "0 words"}
-                </span>
-                <Button type="submit" variant="primary" disabled={uploading}>
-                  {uploading ? "Saving..." : "Save & Chunk Locally"}
-                </Button>
-              </div>
-            </form>
-          </Tabs.Content>
-        </Tabs.Root>
-      </Card>
-
-      {/* Library List & Reviewer Generator */}
+      {/* Lectures / Materials List */}
       <section className="space-y-4" aria-labelledby="uploaded-materials-heading">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -592,7 +708,9 @@ export function LibraryWorkspace() {
               id="uploaded-materials-heading"
               className="font-editorial text-2xl font-medium text-ink"
             >
-              Uploaded Materials
+              {activeSpace
+                ? `Lectures in ${activeSpace.title}`
+                : "Unfiled Materials"}
             </h2>
             <p className="text-xs text-ink-muted">
               Stored in local SQLite with cascading hard-delete.
@@ -602,7 +720,7 @@ export function LibraryWorkspace() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void fetchMaterials(searchQuery);
+              void fetchMaterials(selectedSpaceKey, searchQuery);
             }}
             className="flex items-center gap-2"
           >
@@ -616,7 +734,7 @@ export function LibraryWorkspace() {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter materials..."
+                placeholder="Filter lectures..."
                 aria-label="Filter materials"
                 className="w-52 rounded-md border border-border-control bg-surface py-1.5 pr-3 pl-8 text-xs text-ink placeholder:text-ink-muted focus:border-ink focus:outline-none"
               />
@@ -645,15 +763,13 @@ export function LibraryWorkspace() {
                 : "100% of items passed verbatim source-grounding verification."
             }
             action={
-              <div className="flex items-center gap-2">
-                <Link
-                  href={`/study/${generatedBanner.reviewerSetId}`}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-cta-bg px-3 py-1.5 text-xs font-medium text-cta-fg hover:bg-cta-hover"
-                >
-                  Open Study Studio
-                  <ArrowRight weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
-              </div>
+              <Link
+                href={`/study/${generatedBanner.reviewerSetId}`}
+                className="inline-flex items-center gap-1.5 rounded-md bg-cta-bg px-3 py-1.5 text-xs font-medium text-cta-fg hover:bg-cta-hover"
+              >
+                Open Study Studio
+                <ArrowRight weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
             }
           />
         )}
@@ -667,7 +783,7 @@ export function LibraryWorkspace() {
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => void fetchMaterials(searchQuery)}
+                onClick={() => void refreshAll()}
               >
                 Retry
               </Button>
@@ -683,8 +799,16 @@ export function LibraryWorkspace() {
         ) : materials.length === 0 ? (
           <EmptyState
             icon={<Books weight="bold" className="h-5 w-5" aria-hidden="true" />}
-            title="Your local library is empty"
-            description="Upload a lecture PDF, slide deck, Word document, or paste Markdown notes above to build grounded study reviewers."
+            title={
+              activeSpace
+                ? `No lectures in ${activeSpace.title} yet`
+                : "No unfiled materials yet"
+            }
+            description={
+              activeSpace
+                ? "Drop one or multiple PDFs, slide decks, or Markdown notes above to populate this Space."
+                : "Upload files or paste lecture notes above, or create a Course Space to group lectures together."
+            }
           />
         ) : (
           <div className="space-y-4">
@@ -693,7 +817,9 @@ export function LibraryWorkspace() {
               const mode = generationModes[material.id] ?? "offline";
               const consentChecked = Boolean(llmConsent[material.id]);
               const maxItems = maxItemsMap[material.id] ?? 15;
-              const isExpanded = expandedMaterialId === material.id;
+              const isExpanded = expandedChunksId === material.id;
+              const showSingleGen =
+                !activeSpace || expandedSingleGenId === material.id;
               const sets: ReviewerSetSummary[] = material.reviewerSets ?? [];
 
               return (
@@ -723,13 +849,39 @@ export function LibraryWorkspace() {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Move to Space select */}
+                      <label className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+                        <span className="sr-only">
+                          Move {material.title} to Space
+                        </span>
+                        <select
+                          aria-label={`Move ${material.title} to Space`}
+                          value={material.spaceId ?? ""}
+                          disabled={movingMaterialId === material.id}
+                          onChange={(e) =>
+                            void handleMoveMaterial(
+                              material,
+                              e.target.value || null
+                            )
+                          }
+                          className="rounded-md border border-border-control bg-canvas px-2 py-1 text-xs text-ink"
+                        >
+                          <option value="">Unfiled / Quick Notes</option>
+                          {spaces.map((sp) => (
+                            <option key={sp.id} value={sp.id}>
+                              Space: {sp.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
                       {material.chunks && material.chunks.length > 0 && (
                         <Button
                           variant="ghost"
                           size="sm"
                           onClick={() =>
-                            setExpandedMaterialId(isExpanded ? null : material.id)
+                            setExpandedChunksId(isExpanded ? null : material.id)
                           }
                           aria-expanded={isExpanded}
                         >
@@ -746,6 +898,24 @@ export function LibraryWorkspace() {
                           )}
                         </Button>
                       )}
+
+                      {activeSpace && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() =>
+                            setExpandedSingleGenId(
+                              expandedSingleGenId === material.id
+                                ? null
+                                : material.id
+                            )
+                          }
+                          aria-expanded={expandedSingleGenId === material.id}
+                        >
+                          Single-Lecture Reviewer
+                        </Button>
+                      )}
+
                       <Button
                         variant="danger"
                         size="sm"
@@ -792,149 +962,157 @@ export function LibraryWorkspace() {
                     </div>
                   )}
 
-                  {/* Reviewer Generator Controls */}
-                  <div className="grid gap-4 lg:grid-cols-12">
-                    <div className="space-y-2 lg:col-span-6">
-                      <p className="text-xs font-medium uppercase tracking-[0.05em] text-ink-muted">
-                        Study Method
-                      </p>
-                      <div className="grid gap-2 sm:grid-cols-3">
-                        {(
-                          Object.keys(METHOD_META) as StudyMethodType[]
-                        ).map((key) => {
-                          const active = method === key;
-                          return (
+                  {/* Per-Material Reviewer Generator Controls */}
+                  {showSingleGen && (
+                    <div className="space-y-4">
+                      <div className="grid gap-4 lg:grid-cols-12">
+                        <div className="space-y-2 lg:col-span-6">
+                          <p className="text-xs font-medium uppercase tracking-[0.05em] text-ink-muted">
+                            Study Method
+                          </p>
+                          <div className="grid gap-2 sm:grid-cols-3">
+                            {(
+                              Object.keys(METHOD_META) as StudyMethodType[]
+                            ).map((key) => {
+                              const active = method === key;
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() =>
+                                    setSelectedMethods((prev) => ({
+                                      ...prev,
+                                      [material.id]: key,
+                                    }))
+                                  }
+                                  className={`rounded-md border px-3 py-2 text-left text-xs transition-colors ${
+                                    active
+                                      ? "border-ink bg-canvas font-medium text-ink"
+                                      : "border-border-hairline bg-surface text-ink-muted hover:border-border-strong"
+                                  }`}
+                                >
+                                  {METHOD_META[key].label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 lg:col-span-4">
+                          <p className="text-xs font-medium uppercase tracking-[0.05em] text-ink-muted">
+                            Extraction Mode
+                          </p>
+                          <div className="flex gap-2">
                             <button
-                              key={key}
                               type="button"
-                              aria-pressed={active}
+                              aria-pressed={mode === "offline"}
                               onClick={() =>
-                                setSelectedMethods((prev) => ({
+                                setGenerationModes((prev) => ({
                                   ...prev,
-                                  [material.id]: key,
+                                  [material.id]: "offline",
                                 }))
                               }
-                              className={`rounded-md border px-3 py-2 text-left text-xs transition-colors ${
-                                active
+                              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border px-2.5 py-2 text-xs transition-colors ${
+                                mode === "offline"
                                   ? "border-ink bg-canvas font-medium text-ink"
-                                  : "border-border-hairline bg-surface text-ink-muted hover:border-border-strong"
+                                  : "border-border-hairline bg-surface text-ink-muted"
                               }`}
                             >
-                              {METHOD_META[key].label}
+                              <ShieldCheck weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
+                              100% Offline
                             </button>
-                          );
-                        })}
+                            <button
+                              type="button"
+                              aria-pressed={mode === "llm"}
+                              onClick={() =>
+                                setGenerationModes((prev) => ({
+                                  ...prev,
+                                  [material.id]: "llm",
+                                }))
+                              }
+                              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border px-2.5 py-2 text-xs transition-colors ${
+                                mode === "llm"
+                                  ? "border-ink bg-canvas font-medium text-ink"
+                                  : "border-border-hairline bg-surface text-ink-muted"
+                              }`}
+                            >
+                              <Sparkle weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
+                              LLM (Opt-In)
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 lg:col-span-2">
+                          <label
+                            htmlFor={`max-items-${material.id}`}
+                            className="block text-xs font-medium uppercase tracking-[0.05em] text-ink-muted"
+                          >
+                            Max Items
+                          </label>
+                          <select
+                            id={`max-items-${material.id}`}
+                            value={maxItems}
+                            onChange={(e) =>
+                              setMaxItemsMap((prev) => ({
+                                ...prev,
+                                [material.id]: Number.parseInt(
+                                  e.target.value,
+                                  10
+                                ),
+                              }))
+                            }
+                            className="w-full rounded-md border border-border-control bg-canvas px-2.5 py-2 font-mono text-xs text-ink"
+                          >
+                            <option value={10}>10</option>
+                            <option value={15}>15</option>
+                            <option value={25}>25</option>
+                            <option value={40}>40</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {mode === "llm" && (
+                        <label className="flex items-start gap-2.5 rounded-lg border border-border-hairline bg-partial-bg p-3 text-xs text-partial-fg">
+                          <input
+                            type="checkbox"
+                            checked={consentChecked}
+                            onChange={(e) =>
+                              setLlmConsent((prev) => ({
+                                ...prev,
+                                [material.id]: e.target.checked,
+                              }))
+                            }
+                            className="mt-0.5 h-4 w-4 accent-ink"
+                          />
+                          <span>
+                            <strong>Explicit Opt-In:</strong> I consent to
+                            sending chunks from &ldquo;{material.title}&rdquo;
+                            to the configured LLM endpoint. Every generated item
+                            will still be checked by the programmatic grounding
+                            validator.
+                          </span>
+                        </label>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <span className="text-xs text-ink-muted">
+                          {METHOD_META[method].shortDesc}
+                        </span>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={generatingId === material.id}
+                          onClick={() => void handleGenerateReviewer(material)}
+                        >
+                          {generatingId === material.id
+                            ? "Generating..."
+                            : "Generate Grounded Reviewer"}
+                          <ArrowRight weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Button>
                       </div>
                     </div>
-
-                    <div className="space-y-2 lg:col-span-4">
-                      <p className="text-xs font-medium uppercase tracking-[0.05em] text-ink-muted">
-                        Extraction Mode
-                      </p>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          aria-pressed={mode === "offline"}
-                          onClick={() =>
-                            setGenerationModes((prev) => ({
-                              ...prev,
-                              [material.id]: "offline",
-                            }))
-                          }
-                          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border px-2.5 py-2 text-xs transition-colors ${
-                            mode === "offline"
-                              ? "border-ink bg-canvas font-medium text-ink"
-                              : "border-border-hairline bg-surface text-ink-muted"
-                          }`}
-                        >
-                          <ShieldCheck weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-                          100% Offline
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={mode === "llm"}
-                          onClick={() =>
-                            setGenerationModes((prev) => ({
-                              ...prev,
-                              [material.id]: "llm",
-                            }))
-                          }
-                          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border px-2.5 py-2 text-xs transition-colors ${
-                            mode === "llm"
-                              ? "border-ink bg-canvas font-medium text-ink"
-                              : "border-border-hairline bg-surface text-ink-muted"
-                          }`}
-                        >
-                          <Sparkle weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-                          LLM (Opt-In)
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2 lg:col-span-2">
-                      <label
-                        htmlFor={`max-items-${material.id}`}
-                        className="block text-xs font-medium uppercase tracking-[0.05em] text-ink-muted"
-                      >
-                        Max Items
-                      </label>
-                      <select
-                        id={`max-items-${material.id}`}
-                        value={maxItems}
-                        onChange={(e) =>
-                          setMaxItemsMap((prev) => ({
-                            ...prev,
-                            [material.id]: Number.parseInt(e.target.value, 10),
-                          }))
-                        }
-                        className="w-full rounded-md border border-border-control bg-canvas px-2.5 py-2 font-mono text-xs text-ink"
-                      >
-                        <option value={10}>10</option>
-                        <option value={15}>15</option>
-                        <option value={25}>25</option>
-                        <option value={40}>40</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {mode === "llm" && (
-                    <label className="flex items-start gap-2.5 rounded-lg border border-border-hairline bg-partial-bg p-3 text-xs text-partial-fg">
-                      <input
-                        type="checkbox"
-                        checked={consentChecked}
-                        onChange={(e) =>
-                          setLlmConsent((prev) => ({
-                            ...prev,
-                            [material.id]: e.target.checked,
-                          }))
-                        }
-                        className="mt-0.5 h-4 w-4 accent-ink"
-                      />
-                      <span>
-                        <strong>Explicit Opt-In:</strong> I consent to sending
-                        chunks from &ldquo;{material.title}&rdquo; to the
-                        configured LLM endpoint. Every generated item will still
-                        be checked by the programmatic grounding validator.
-                      </span>
-                    </label>
                   )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <span className="text-xs text-ink-muted">
-                      {METHOD_META[method].shortDesc}
-                    </span>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={generatingId === material.id}
-                      onClick={() => void handleGenerateReviewer(material)}
-                    >
-                      {generatingId === material.id
-                        ? "Generating..."
-                        : "Generate Grounded Reviewer"}
-                      <ArrowRight weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                  </div>
 
                   {/* Existing Reviewer Sets for this material */}
                   {sets.length > 0 && (
@@ -943,63 +1121,63 @@ export function LibraryWorkspace() {
                         Saved Reviewers ({sets.length})
                       </p>
                       <div className="grid gap-2">
-                        {sets.map((set) => (
-                          <div
-                            key={set.id}
-                            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-hairline bg-canvas px-3.5 py-2.5"
-                          >
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-medium text-ink">
-                                {set.title}
-                              </span>
-                              <StatusPill tone="citation">
-                                {METHOD_META[set.methodType]?.label ?? set.methodType}
-                              </StatusPill>
-                              {(() => {
-                                const isExternal = set.privacyScope === "external";
-                                const label =
-                                  set.generationMode === "llm"
-                                    ? isExternal
-                                      ? "External LLM"
-                                      : "Local LLM"
-                                    : "Offline";
-                                return (
-                                  <StatusPill
-                                    tone={isExternal ? "partial" : "recalled"}
-                                  >
-                                    {label}
-                                  </StatusPill>
-                                );
-                              })()}
-                            </div>
+                        {sets.map((set) => {
+                          const isExternal = set.privacyScope === "external";
+                          const scopeLabel =
+                            set.generationMode === "llm"
+                              ? isExternal
+                                ? "External LLM"
+                                : "Local LLM"
+                              : "Offline";
 
-                            <div className="flex flex-wrap items-center gap-2">
-                              <a
-                                href={`/api/export/${set.id}?format=json`}
-                                download
-                                className="inline-flex items-center gap-1 rounded-md border border-border-hairline bg-surface px-2.5 py-1 text-xs text-ink-muted hover:border-border-strong hover:text-ink"
-                              >
-                                <DownloadSimple weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-                                JSON
-                              </a>
-                              <a
-                                href={`/api/export/${set.id}?format=anki_csv`}
-                                download
-                                className="inline-flex items-center gap-1 rounded-md border border-border-hairline bg-surface px-2.5 py-1 text-xs text-ink-muted hover:border-border-strong hover:text-ink"
-                              >
-                                <DownloadSimple weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-                                Anki CSV
-                              </a>
-                              <Link
-                                href={`/study/${set.id}`}
-                                className="inline-flex items-center gap-1.5 rounded-md bg-cta-bg px-3 py-1 text-xs font-medium text-cta-fg hover:bg-cta-hover"
-                              >
-                                Study
-                                <ArrowRight weight="bold" className="h-3 w-3" aria-hidden="true" />
-                              </Link>
+                          return (
+                            <div
+                              key={set.id}
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-hairline bg-canvas px-3.5 py-2.5"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-medium text-ink">
+                                  {set.title}
+                                </span>
+                                <StatusPill tone="citation">
+                                  {METHOD_META[set.methodType]?.label ??
+                                    set.methodType}
+                                </StatusPill>
+                                <StatusPill
+                                  tone={isExternal ? "partial" : "recalled"}
+                                >
+                                  {scopeLabel}
+                                </StatusPill>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <a
+                                  href={`/api/export/${set.id}?format=json`}
+                                  download
+                                  className="inline-flex items-center gap-1 rounded-md border border-border-hairline bg-surface px-2.5 py-1 text-xs text-ink-muted hover:border-border-strong hover:text-ink"
+                                >
+                                  <DownloadSimple weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
+                                  JSON
+                                </a>
+                                <a
+                                  href={`/api/export/${set.id}?format=anki_csv`}
+                                  download
+                                  className="inline-flex items-center gap-1 rounded-md border border-border-hairline bg-surface px-2.5 py-1 text-xs text-ink-muted hover:border-border-strong hover:text-ink"
+                                >
+                                  <DownloadSimple weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Anki CSV
+                                </a>
+                                <Link
+                                  href={`/study/${set.id}`}
+                                  className="inline-flex items-center gap-1.5 rounded-md bg-cta-bg px-3 py-1 text-xs font-medium text-cta-fg hover:bg-cta-hover"
+                                >
+                                  Study
+                                  <ArrowRight weight="bold" className="h-3 w-3" aria-hidden="true" />
+                                </Link>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -1010,7 +1188,191 @@ export function LibraryWorkspace() {
         )}
       </section>
 
-      {/* Hard-Delete Confirmation Dialog */}
+      {/* New Space Dialog */}
+      <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/25 backdrop-blur-[1px]" />
+          <Dialog.Content className="fixed top-1/2 left-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border-hairline bg-surface p-6 focus:outline-none">
+            <Dialog.Title className="font-editorial text-xl font-medium text-ink">
+              Create Course Space
+            </Dialog.Title>
+            <Dialog.Description className="mt-1 text-xs text-ink-muted">
+              Group related lecture slides, PDFs, and notes under one subject so
+              you can synthesize combined reviewers.
+            </Dialog.Description>
+
+            {spaceActionError && (
+              <div className="mt-3">
+                <AlertBanner tone="error" title={spaceActionError} />
+              </div>
+            )}
+
+            <form onSubmit={handleCreateSpace} className="mt-4 space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="new-space-title"
+                  className="block text-xs font-medium uppercase tracking-[0.05em] text-ink-muted"
+                >
+                  Space Title
+                </label>
+                <input
+                  id="new-space-title"
+                  type="text"
+                  required
+                  value={newSpaceTitle}
+                  onChange={(e) => setNewSpaceTitle(e.target.value)}
+                  placeholder="e.g., Biology 101 — Cell Biology"
+                  className="w-full rounded-md border border-border-control bg-canvas px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="new-space-desc"
+                  className="block text-xs font-medium uppercase tracking-[0.05em] text-ink-muted"
+                >
+                  Description (Optional)
+                </label>
+                <textarea
+                  id="new-space-desc"
+                  rows={3}
+                  value={newSpaceDesc}
+                  onChange={(e) => setNewSpaceDesc(e.target.value)}
+                  placeholder="Midterm 1 chapters, lecture slides, and lab notes"
+                  className="w-full rounded-md border border-border-control bg-canvas p-3 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Dialog.Close asChild>
+                  <Button variant="secondary" size="sm" disabled={creatingSpace}>
+                    Cancel
+                  </Button>
+                </Dialog.Close>
+                <Button type="submit" variant="primary" size="sm" disabled={creatingSpace}>
+                  {creatingSpace ? "Creating..." : "Create Space"}
+                </Button>
+              </div>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Edit Space Dialog */}
+      <Dialog.Root open={editOpen} onOpenChange={setEditOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/25 backdrop-blur-[1px]" />
+          <Dialog.Content className="fixed top-1/2 left-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border-hairline bg-surface p-6 focus:outline-none">
+            <Dialog.Title className="font-editorial text-xl font-medium text-ink">
+              Edit Course Space
+            </Dialog.Title>
+
+            {spaceActionError && (
+              <div className="mt-3">
+                <AlertBanner tone="error" title={spaceActionError} />
+              </div>
+            )}
+
+            <form onSubmit={handleSaveSpaceEdit} className="mt-4 space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="edit-space-title"
+                  className="block text-xs font-medium uppercase tracking-[0.05em] text-ink-muted"
+                >
+                  Space Title
+                </label>
+                <input
+                  id="edit-space-title"
+                  type="text"
+                  required
+                  value={editSpaceTitle}
+                  onChange={(e) => setEditSpaceTitle(e.target.value)}
+                  className="w-full rounded-md border border-border-control bg-canvas px-3 py-2 text-sm text-ink focus:border-ink focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="edit-space-desc"
+                  className="block text-xs font-medium uppercase tracking-[0.05em] text-ink-muted"
+                >
+                  Description
+                </label>
+                <textarea
+                  id="edit-space-desc"
+                  rows={3}
+                  value={editSpaceDesc}
+                  onChange={(e) => setEditSpaceDesc(e.target.value)}
+                  className="w-full rounded-md border border-border-control bg-canvas p-3 text-sm text-ink focus:border-ink focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Dialog.Close asChild>
+                  <Button variant="secondary" size="sm" disabled={savingSpace}>
+                    Cancel
+                  </Button>
+                </Dialog.Close>
+                <Button type="submit" variant="primary" size="sm" disabled={savingSpace}>
+                  {savingSpace ? "Saving..." : "Save Changes"}
+                </Button>
+              </div>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Delete Space Confirmation Dialog */}
+      <Dialog.Root
+        open={Boolean(deleteSpaceTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteSpaceTarget(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/25 backdrop-blur-[1px]" />
+          <Dialog.Content className="fixed top-1/2 left-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border-hairline bg-surface p-6 focus:outline-none">
+            <div className="flex items-start gap-3">
+              <WarningCircle
+                weight="bold"
+                className="mt-0.5 h-5 w-5 shrink-0 text-missed-fg"
+                aria-hidden="true"
+              />
+              <div className="space-y-2">
+                <Dialog.Title className="font-editorial text-xl font-medium text-ink">
+                  Hard-delete Space?
+                </Dialog.Title>
+                <Dialog.Description className="text-sm text-ink-muted">
+                  This permanently erases{" "}
+                  <strong className="text-ink">
+                    {deleteSpaceTarget?.title}
+                  </strong>{" "}
+                  and cascades across all {deleteSpaceTarget?.materialCount ?? 0}{" "}
+                  lectures, chunks, Space & lecture reviewers, study items, SRS
+                  states, and saved local drafts. This cannot be undone.
+                </Dialog.Description>
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <Dialog.Close asChild>
+                <Button variant="secondary" size="sm" disabled={deletingSpace}>
+                  Cancel
+                </Button>
+              </Dialog.Close>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={deletingSpace}
+                onClick={() => void handleConfirmDeleteSpace()}
+              >
+                {deletingSpace ? "Erasing..." : "Permanently Delete Space"}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Hard-Delete Material Confirmation Dialog */}
       <Dialog.Root
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => {
@@ -1049,7 +1411,7 @@ export function LibraryWorkspace() {
                 variant="danger"
                 size="sm"
                 disabled={deleting}
-                onClick={() => void handleConfirmDelete()}
+                onClick={() => void handleConfirmDeleteMaterial()}
               >
                 {deleting ? "Erasing..." : "Permanently Delete"}
               </Button>

@@ -3,7 +3,7 @@ import type { PrivacyScope } from "../dto";
 import type { GenerationMode, ItemType, StudyMethodType } from "../validation";
 import { verifyGrounding } from "./grounding";
 import { offlineGenerator } from "./offline";
-import type { GenerationRequest } from "./types";
+import type { GenerationRequest, SourceChunk } from "./types";
 
 export type { CandidateItem, GenerationRequest, GroundedItem, ReviewerGenerator, SourceChunk } from "./types";
 
@@ -13,6 +13,27 @@ export const itemTypeForMethod: Record<StudyMethodType, ItemType> = {
   blurting: "concept",
 };
 
+export function interleaveChunksByMaterial(chunks: readonly SourceChunk[]): readonly SourceChunk[] {
+  const groups = new Map<string, SourceChunk[]>();
+  for (const chunk of chunks) {
+    const group = groups.get(chunk.materialId);
+    if (group) group.push(chunk);
+    else groups.set(chunk.materialId, [chunk]);
+  }
+  if (groups.size < 2) return chunks;
+  const ordered: SourceChunk[] = [];
+  let active = [...groups.values()];
+  for (let index = 0; active.length; index += 1) {
+    const remaining: SourceChunk[][] = [];
+    for (const group of active) {
+      ordered.push(group[index]);
+      if (index + 1 < group.length) remaining.push(group);
+    }
+    active = remaining;
+  }
+  return ordered;
+}
+
 export async function generateReviewer(
   request: GenerationRequest,
   mode: GenerationMode,
@@ -21,11 +42,14 @@ export async function generateReviewer(
   if (mode === "llm" && !allowExternalLlm) {
     throw new ApiError(400, "LLM_CONSENT_REQUIRED", "Enable language model access for this material first.");
   }
+  const chunks = interleaveChunksByMaterial(request.chunks);
+  const orderedRequest = { ...request, chunks };
+  const { materialType, materialsById, includeMaterialTitleInCitation } = request;
   if (mode === "llm") {
     const { llmGenerator } = await import("./llm");
-    const { candidates, privacyScope } = await llmGenerator.generate(request);
-    return { ...verifyGrounding(candidates, request.chunks, request.materialType), privacyScope };
+    const { candidates, privacyScope } = await llmGenerator.generate(orderedRequest);
+    return { ...verifyGrounding(candidates, chunks, materialType, materialsById, includeMaterialTitleInCitation), privacyScope };
   }
-  const candidates = await offlineGenerator.generate(request);
-  return { ...verifyGrounding(candidates, request.chunks, request.materialType), privacyScope: "local" };
+  const candidates = await offlineGenerator.generate(orderedRequest);
+  return { ...verifyGrounding(candidates, chunks, materialType, materialsById, includeMaterialTitleInCitation), privacyScope: "local" };
 }

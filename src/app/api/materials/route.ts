@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { asc, count, desc, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { materials, reviewerSets, sourceChunks, studyItems } from "@/db/schema";
+import { requireSpace } from "@/db/spaces";
 import { ApiError, errorResponse, readQuery } from "@/lib/api-error";
 import type { MaterialRecord, MaterialsResponse, MaterialUploadResponse } from "@/lib/dto";
 import { chunkSections } from "@/lib/ingestion/chunker";
@@ -43,7 +44,10 @@ export async function POST(request: Request) {
     const fallbackTitle = filePart instanceof File ? sanitizeFilename(filePart.name).replace(/\.[^.]+$/u, "") : "Pasted notes";
     const suppliedTitle = typeof titlePart === "string" ? sanitizeMaterialTitle(titlePart) : "";
     const title = suppliedTitle || fallbackTitle;
-    const input = uploadSchema.parse({ title, file: filePart ?? undefined, rawText: form.get("rawText") ?? undefined });
+    const input = uploadSchema.parse({
+      title, spaceId: form.get("spaceId") ?? undefined,
+      file: filePart ?? undefined, rawText: form.get("rawText") ?? undefined,
+    });
     if (input.file) validateSize(input.file.size);
     const bytes = input.file ? new Uint8Array(await input.file.arrayBuffer()) : new TextEncoder().encode(input.rawText);
     validateSize(bytes.length);
@@ -59,8 +63,9 @@ export async function POST(request: Request) {
       materialId, status: document.status, pageCount: document.pageCount, warnings: document.warnings, chunkCount: chunks.length,
     };
     getDb().transaction((tx) => {
+      if (input.spaceId) requireSpace(tx, input.spaceId);
       tx.insert(materials).values({
-        id: materialId, title: input.title, fileType, fileSizeBytes: bytes.length,
+        id: materialId, title: input.title, spaceId: input.spaceId, fileType, fileSizeBytes: bytes.length,
         sha256Hash: createHash("sha256").update(bytes).digest("hex"),
         status: response.status, pageCount: response.pageCount, warnings: response.warnings, createdAt,
       }).run();
@@ -69,7 +74,7 @@ export async function POST(request: Request) {
           ...chunk, materialId, id: randomUUID(),
         }))).run();
       }
-    });
+    }, { behavior: "immediate" });
     return Response.json(response, { status: 201 });
   } catch (error) {
     return errorResponse(error);
@@ -80,7 +85,9 @@ export async function GET(request: Request) {
   try {
     const query = materialsQuerySchema.parse(readQuery(request));
     const db = getDb();
-    const filter = query.q ? sql<boolean>`instr(lower(${materials.title}), lower(${query.q})) > 0` : undefined;
+    const spaceFilter = query.spaceId === "unfiled" ? isNull(materials.spaceId)
+      : query.spaceId ? eq(materials.spaceId, query.spaceId) : undefined;
+    const filter = and(spaceFilter, query.q ? sql<boolean>`instr(lower(${materials.title}), lower(${query.q})) > 0` : undefined);
     const rows = db.select().from(materials).where(filter).orderBy(desc(materials.createdAt), asc(materials.id))
       .limit(query.limit ?? 20).offset(query.offset ?? 0).all();
     const records: MaterialRecord[] = rows.map(({ sha256Hash: _sha256Hash, ...record }) => {

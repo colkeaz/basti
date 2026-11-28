@@ -11,9 +11,11 @@ export type {
 
 export type {
   AcademicCitation,
+  AssignMaterialSpaceResponse,
   BlurtConceptResult,
   BlurtEvaluationResponse,
   DeleteMaterialResponse,
+  DeleteSpaceResponse,
   DiagnosticRecommendation,
   DueItemsResponse,
   GenerateReviewerResponse,
@@ -25,6 +27,9 @@ export type {
   ReviewerSetDetail,
   ReviewerSetSummary,
   SourceChunkSummary,
+  SpaceMaterialOption,
+  SpacesResponse,
+  SpaceSummary,
   SrsReviewResponse,
   SrsState,
   StudyItem,

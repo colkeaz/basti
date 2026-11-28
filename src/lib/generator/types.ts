@@ -11,6 +11,8 @@ export interface GenerationRequest {
   methodType: StudyMethodType;
   materialType: MaterialType;
   maxItems: number;
+  materialsById?: Record<string, { title: string; fileType: MaterialType }>;
+  includeMaterialTitleInCitation?: boolean;
 }
 
 export interface CandidateItem {

@@ -1,15 +1,44 @@
-import type { blurtAttempts, itemCitations, materials, reviewerSets, sourceChunks, studyItems } from "@/db/schema";
+import type { blurtAttempts, itemCitations, materials, reviewerSets, sourceChunks, spaces, studyItems } from "@/db/schema";
 import type { BlurtEvaluation } from "./blurting";
 import type { SrsState } from "./srs";
-import type { GenerationMode } from "./validation";
+import type { GenerationMode, MaterialType } from "./validation";
 
 export type { AcademicCitation, DiagnosticRecommendation } from "./diagnostic";
 export type { BlurtConceptResult } from "./blurting";
 export type { SrsState } from "./srs";
 export type PrivacyScope = "local" | "external";
-export type DeleteMaterialResponse = { deleted: true; deletedReviewerSetIds: string[] };
+export type DeleteMaterialResponse = {
+  deleted: true;
+  deletedReviewerSetIds: string[];
+  deletedStudyItemIds: string[];
+};
+export type DeleteSpaceResponse = {
+  deleted: true;
+  deletedMaterialIds: string[];
+  deletedReviewerSetIds: string[];
+  deletedStudyItemIds: string[];
+};
+export type AssignMaterialSpaceResponse = { id: string; spaceId: string | null };
 export type SourceChunkSummary = Omit<typeof sourceChunks.$inferSelect, "materialId">;
 export type ReviewerSetSummary = typeof reviewerSets.$inferSelect & { itemCount: number };
+export interface SpaceMaterialOption {
+  id: string;
+  title: string;
+  fileType: MaterialType;
+  status: MaterialRecord["status"];
+  chunkCount: number;
+  pageCount: number | null;
+  createdAt: string;
+}
+export type SpaceSummary = typeof spaces.$inferSelect & {
+  materialCount: number;
+  readyMaterialCount: number;
+  chunkCount: number;
+  materials: SpaceMaterialOption[];
+  reviewerSets: ReviewerSetSummary[];
+  reviewerSetCount: number;
+};
+export type SpacesResponse = { spaces: SpaceSummary[]; totalCount: number; unfiledMaterialCount: number };
 export type MaterialRecord = Omit<typeof materials.$inferSelect, "sha256Hash"> & {
   chunks: SourceChunkSummary[];
   chunkCount: number;
@@ -23,7 +52,7 @@ export type StudyItem = Omit<typeof studyItems.$inferSelect, "position"> & {
   srsState: SrsState | null;
 };
 export interface ReviewerSetDetail {
-  set: ReviewerSetSummary & { materialTitle: string };
+  set: ReviewerSetSummary & { materialTitle: string; spaceTitle: string | null; sourceMaterialTitles: string[] };
   items: StudyItem[];
 }
 export interface MaterialsResponse {
@@ -45,7 +74,7 @@ export interface GenerateReviewerResponse {
 }
 export interface DueItemsResponse {
   dueCount: number;
-  items: Array<StudyItem & { reviewerSetTitle: string; materialTitle: string }>;
+  items: Array<StudyItem & { reviewerSetTitle: string; materialTitle: string; spaceTitle: string | null }>;
 }
 export interface SrsReviewResponse {
   nextDueAt: string;
