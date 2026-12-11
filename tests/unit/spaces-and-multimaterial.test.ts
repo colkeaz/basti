@@ -10,6 +10,11 @@ import { GET as listMaterials, POST as uploadMaterial } from "@/app/api/material
 import { POST as generate } from "@/app/api/reviewers/generate/route";
 import { DELETE as deleteSpace, PATCH as updateSpace } from "@/app/api/spaces/[id]/route";
 import { GET as listSpaces, POST as createSpace } from "@/app/api/spaces/route";
+import { retrieveChunks } from "@/db/retrieval";
+import { POST as practice } from "@/app/api/study/practice/route";
+import { GET as studyFocus } from "@/app/api/study/focus/route";
+import { POST as evaluateBlurt } from "@/app/api/study/blurting/evaluate/route";
+import { POST as saveGaps } from "@/app/api/study/blurting/save-gaps/route";
 import { getDb } from "@/db";
 import { materials, reviewerSets, sourceChunks, studyItems } from "@/db/schema";
 import { getDueItems, getReviewer } from "@/db/study";
@@ -317,4 +322,63 @@ it("reports a moved lecture's pruned Active Recall item when the destination spa
     deletedStudyItemIds: [...pruned, ...cascadeItems].map(({ id }) => id).sort(),
   });
   expect(getReviewer(reviewerSetId).items).toEqual(surviving);
+});
+
+it("retrieves 20 focused targets beyond the opening context and respects selection and deletion", () => {
+  expect(retrieveChunks([legacyMaterialId], "old source", "", false)).toHaveLength(1);
+  const db = getDb();
+  const materialId = randomUUID();
+  db.insert(materials).values({
+    id: materialId, title: "Review notes", fileType: "paste", sha256Hash: "review", fileSizeBytes: 100,
+    status: "ready", warnings: [], createdAt,
+  }).run();
+  for (let position = 0; position < 40; position++) {
+    db.insert(sourceChunks).values({
+      id: randomUUID(), materialId, chunkIndex: position, charStart: 0, charEnd: 30,
+      content: position < 20 ? "Course overview and introductory material." : `marker${position} contains the relevant procedure.`,
+    }).run();
+  }
+  for (let position = 20; position < 40; position++) {
+    const hits = retrieveChunks([materialId], `marker${position}`, "", true);
+    expect(hits.map((hit) => hit.chunkIndex)).toEqual([position]);
+    expect(retrieveChunks([legacyMaterialId], `marker${position}`, "", true)).toEqual([]);
+  }
+  db.delete(materials).where(eq(materials.id, materialId)).run();
+  expect(retrieveChunks([materialId], "marker25", "", true)).toEqual([]);
+});
+
+it("records explanation ratings independently and saves cited blurt gaps once", async () => {
+  const materialId = randomUUID();
+  const db = getDb();
+  db.insert(materials).values({
+    id: materialId, title: "Evaporation", fileType: "paste", sha256Hash: "evaporation", fileSizeBytes: 100,
+    status: "ready", warnings: [], createdAt,
+  }).run();
+  db.insert(sourceChunks).values({
+    id: randomUUID(), materialId, chunkIndex: 0, charStart: 0, charEnd: 30,
+    content: "Evaporation is the process by which liquid molecules escape into the air.",
+  }).run();
+  const explanation = await generate(request("POST", { materialId, methodType: "self_explanation" }));
+  expect(explanation.status).toBe(201);
+  const explanationId = (await explanation.json()).reviewerSetId;
+  const question = getReviewer(explanationId).items[0];
+  expect(question.prompt).toContain("your own words");
+  for (const rating of [1, 2]) {
+    expect((await practice(request("POST", { studyItemId: question.id, rating }))).status).toBe(200);
+  }
+  expect(getDueItems(new Date(), 50, 0, explanationId).dueCount).toBe(0);
+  expect(await studyFocus(request("GET", undefined, "?materialId=" + materialId)).json()).toEqual({ topic: "Evaporation", misses: 2 });
+  const blurt = await generate(request("POST", { materialId, methodType: "blurting" }));
+  expect(blurt.status).toBe(201);
+  const { reviewerSetId } = await blurt.json();
+  const evaluated = await evaluateBlurt(request("POST", { reviewerSetId, userText: "" }));
+  expect(evaluated.status).toBe(200);
+  const { attemptId } = await evaluated.json();
+  const first = await saveGaps(request("POST", { attemptId }));
+  expect(first.status).toBe(200);
+  const deck = await first.json();
+  expect(await saveGaps(request("POST", { attemptId })).then((res) => res.json())).toEqual(deck);
+  expect(getReviewer(deck.deckId).items[0]).toMatchObject({ itemType: "flashcard", citations: [expect.anything()] });
+  expect(getDueItems(new Date(), 50, 0, deck.deckId).dueCount).toBe(1);
+  db.delete(materials).where(eq(materials.id, materialId)).run();
 });

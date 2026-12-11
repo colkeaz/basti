@@ -44,27 +44,35 @@ export function getReviewer(setId: string, limit = 50, offset = 0): ReviewerSetD
   if (!result) throw new ApiError(404, "REVIEWER_NOT_FOUND", "This reviewer set could not be found.");
   const filter = eq(studyItems.reviewerSetId, setId);
   const itemCount = db.select({ value: count() }).from(studyItems).where(filter).get()?.value ?? 0;
-  const sourceMaterialTitles = db.selectDistinct({ title: materials.title }).from(studyItems)
+  const citedMaterials = db.selectDistinct({ id: materials.id, title: materials.title }).from(studyItems)
     .innerJoin(itemCitations, eq(itemCitations.studyItemId, studyItems.id))
     .innerJoin(sourceChunks, eq(sourceChunks.id, itemCitations.sourceChunkId))
     .innerJoin(materials, eq(materials.id, sourceChunks.materialId))
-    .where(filter).orderBy(asc(materials.title)).all().map(({ title }) => title);
+    .where(filter).orderBy(asc(materials.title)).all();
+  const sourceMaterialTitles = [...new Set(citedMaterials.map(({ title }) => title))];
   const rows = db.select({ item: studyItems, srsState: srsStates }).from(studyItems)
     .leftJoin(srsStates, eq(studyItems.id, srsStates.studyItemId))
     .where(filter).orderBy(asc(studyItems.position)).limit(limit).offset(offset).all();
   return {
     set: {
       ...result.set, materialTitle: result.materialTitle ?? result.spaceTitle ?? "Study Space",
-      spaceTitle: result.spaceTitle, sourceMaterialTitles, itemCount,
+      spaceTitle: result.spaceTitle, sourceMaterialTitles, sourceMaterialIds: citedMaterials.map(({ id }) => id), itemCount,
     },
     items: hydrateItems(rows.map((row) => ({ ...row, generationMode: result.set.generationMode }))),
   };
+}
+
+export function hideQuizAnswers(detail: ReviewerSetDetail): ReviewerSetDetail {
+  return detail.set.methodType === "quiz"
+    ? { ...detail, items: detail.items.map((item) => ({ ...item, answer: "", citations: [] })) }
+    : detail;
 }
 
 export function getDueItems(now: Date, limit: number, offset: number, setId?: string): DueItemsResponse {
   const db = getDb();
   const filter = and(
     lte(srsStates.dueAt, now.toISOString()),
+    eq(studyItems.itemType, "flashcard"),
     eq(studyItems.groundingStatus, "verified"),
     setId ? eq(studyItems.reviewerSetId, setId) : undefined,
   );

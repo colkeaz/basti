@@ -241,13 +241,7 @@ export function FlashcardStudio({ detail }: { detail: ReviewerSetDetail }) {
                 Unverified
               </StatusPill>
             )}
-            <StatusPill
-              tone={detail.set.generationMode === "llm" ? "partial" : "recalled"}
-            >
-              {detail.set.generationMode === "llm"
-                ? "LLM-Assisted"
-                : "Offline-Extracted"}
-            </StatusPill>
+
           </div>
         </div>
 

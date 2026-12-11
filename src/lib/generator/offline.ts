@@ -21,7 +21,10 @@ function draft(
   const term = definition?.[1] ?? token[0];
   let prompt: string;
   let answer: string;
-  if (definition) {
+  if (method === "self_explanation") {
+    prompt = "Explain " + term + " in your own words. What does it mean here, and how would you explain it to a classmate?";
+    answer = quote;
+  } else if (definition) {
     prompt = method === "blurting" ? term : "What is " + term + "?";
     answer = definition[2];
   } else if (method === "blurting") {

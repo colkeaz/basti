@@ -5,9 +5,6 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   X,
   BookOpenText,
-  ShieldCheck,
-  Sparkle,
-  WarningCircle,
 } from "@phosphor-icons/react";
 import { Button, Kbd, StatusPill } from "@/components/ui/primitives";
 import type {
@@ -23,29 +20,31 @@ export interface CitationDrawerProps {
   citations: ItemCitation[];
   groundingStatus?: GroundingStatus;
   generationMode?: GenerationMode;
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 export function CitationDrawer({
   open,
   onOpenChange,
-  title = "Source Provenance",
+  title = "Sources",
   citations,
   groundingStatus = "verified",
-  generationMode = "offline",
+  onCloseAutoFocus,
 }: CitationDrawerProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/20 backdrop-blur-[1px]" />
+        <Dialog.Overlay className="basti-source-scrim fixed inset-0 z-40 bg-ink/20" />
         <Dialog.Content
-          aria-describedby="citation-drawer-description"
-          className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-border-hairline bg-surface p-6 focus:outline-none"
+          aria-describedby={undefined}
+          onCloseAutoFocus={onCloseAutoFocus}
+          className="basti-source-drawer fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-border-hairline bg-surface p-6 focus:outline-none"
         >
           <div className="flex items-start justify-between gap-4 border-b border-border-hairline pb-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.06em] text-ink-muted">
                 <BookOpenText weight="bold" className="h-4 w-4" aria-hidden="true" />
-                <span>Citation Drawer</span>
+                <span>Source</span>
               </div>
               <Dialog.Title className="font-editorial text-xl font-medium text-ink">
                 {title}
@@ -62,41 +61,6 @@ export function CitationDrawer({
                 <X weight="bold" className="h-4 w-4" aria-hidden="true" />
               </Button>
             </Dialog.Close>
-          </div>
-
-          <p
-            id="citation-drawer-description"
-            className="mt-4 text-xs text-ink-muted"
-          >
-            Verify nuances directly against the extracted source excerpt from your
-            uploaded study material.
-          </p>
-
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            {generationMode === "llm" ? (
-              <StatusPill
-                tone="partial"
-                icon={<Sparkle weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />}
-              >
-                LLM-Assisted Synthesis
-              </StatusPill>
-            ) : (
-              <StatusPill
-                tone="recalled"
-                icon={<ShieldCheck weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />}
-              >
-                Offline-Extracted
-              </StatusPill>
-            )}
-
-            {groundingStatus === "unverified" && (
-              <StatusPill
-                tone="unverified"
-                icon={<WarningCircle weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />}
-              >
-                Unverified Grounding
-              </StatusPill>
-            )}
           </div>
 
           {groundingStatus === "unverified" && (
@@ -125,9 +89,7 @@ export function CitationDrawer({
                     <StatusPill tone="citation">
                       {citation.locationLabel || "Source Excerpt"}
                     </StatusPill>
-                    <span className="font-mono text-[11px] text-ink-muted">
-                      chunk:{citation.sourceChunkId.slice(0, 8)}
-                    </span>
+
                   </div>
                   <blockquote className="font-editorial border-l-2 border-border-strong pl-3.5 text-base leading-relaxed text-ink">
                     &ldquo;{citation.quoteExcerpt}&rdquo;

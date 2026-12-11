@@ -37,17 +37,23 @@ export function verifyGrounding(
   type: MaterialType,
   materialsById?: GenerationRequest["materialsById"],
   includeMaterialTitleInCitation = false,
+  exact = false,
 ): { items: GroundedItem[]; unverifiedCount: number } {
   const byId = new Map(chunks.map((chunk) => [chunk.id, chunk]));
   const items: GroundedItem[] = [];
   let unverifiedCount = 0;
+  const seen = new Set<string>();
   for (const candidate of candidates) {
     const chunk = byId.get(candidate.sourceChunkId);
-    const quoteExcerpt = chunk && findQuote(chunk.content, candidate.quoteExcerpt);
-    if (!chunk || !quoteExcerpt) {
+    const quoteExcerpt = chunk && (exact
+      ? chunk.content.includes(candidate.quoteExcerpt) ? candidate.quoteExcerpt : undefined
+      : findQuote(chunk.content, candidate.quoteExcerpt));
+    const key = candidate.prompt.toLowerCase().replace(/\s+/gu, " ");
+    if (!chunk || !quoteExcerpt || (exact && !quoteExcerpt.includes(candidate.answer)) || (exact && (seen.has(key) || key.includes(candidate.answer.toLowerCase().replace(/\s+/gu, " "))))) {
       unverifiedCount += 1;
       continue;
     }
+    seen.add(key);
     items.push({
       ...candidate, quoteExcerpt, groundingStatus: "verified",
       locationLabel: locationLabel(chunk, type, materialsById, includeMaterialTitleInCitation),

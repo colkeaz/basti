@@ -52,7 +52,7 @@ export type StudyItem = Omit<typeof studyItems.$inferSelect, "position"> & {
   srsState: SrsState | null;
 };
 export interface ReviewerSetDetail {
-  set: ReviewerSetSummary & { materialTitle: string; spaceTitle: string | null; sourceMaterialTitles: string[] };
+  set: ReviewerSetSummary & { materialTitle: string; spaceTitle: string | null; sourceMaterialTitles: string[]; sourceMaterialIds?: string[] };
   items: StudyItem[];
 }
 export interface MaterialsResponse {
@@ -71,6 +71,8 @@ export interface GenerateReviewerResponse {
   privacyScope: PrivacyScope;
   itemCount: number;
   unverifiedCount: number;
+  excerptCount: number;
+  requestedCount: number;
 }
 export interface DueItemsResponse {
   dueCount: number;

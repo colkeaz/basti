@@ -155,6 +155,17 @@ export function DiagnosticWizard() {
       }
       const data = (await res.json()) as DiagnosticRecommendation;
       setResult(data);
+      try {
+        const date = new Date();
+        date.setDate(date.getDate() + input.daysUntilExam);
+        const examDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+        const key = "basti:study-settings:unfiled";
+        const previous = JSON.parse(localStorage.getItem(key) ?? "{}");
+        localStorage.setItem(key, JSON.stringify({
+          ...previous, domain: input.domain, materialType: input.materialType, familiarity: input.familiarity,
+          date: examDate, minutes: input.dailyMinutes,
+        }));
+      } catch { /* The recommendation still works through the Library link. */ }
     } catch (err) {
       setError(
         err instanceof Error

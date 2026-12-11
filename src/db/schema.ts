@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { PrivacyScope } from "@/lib/dto";
-import type { DiagnosticInput, GenerationMode, ItemType, MaterialType, SrsAlgorithm, StudyMethodType } from "@/lib/validation";
+import type { DiagnosticInput, GenerationMode, ItemType, MaterialType, SrsAlgorithm, ReviewerKind } from "@/lib/validation";
 
 export const studyProfiles = sqliteTable("study_profile", {
   id: text("id").primaryKey(),
@@ -51,7 +51,7 @@ export const reviewerSets = sqliteTable("reviewer_set", {
   id: text("id").primaryKey(),
   materialId: text("material_id").references(() => materials.id, { onDelete: "cascade" }),
   spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
-  methodType: text("method_type").$type<StudyMethodType>().notNull(),
+  methodType: text("method_type").$type<ReviewerKind>().notNull(),
   generationMode: text("generation_mode").$type<GenerationMode>().notNull(),
   privacyScope: text("privacy_scope").$type<PrivacyScope>().notNull().default("local"),
   title: text("title").notNull(),

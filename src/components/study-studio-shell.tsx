@@ -2,13 +2,9 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import * as Tabs from "@radix-ui/react-tabs";
 import {
   ArrowLeft,
   DownloadSimple,
-  Cards,
-  NotePencil,
-  Lightning,
 } from "@phosphor-icons/react";
 import {
   AlertBanner,
@@ -16,15 +12,14 @@ import {
   Card,
   StatusPill,
 } from "@/components/ui/primitives";
-import { setGlobalPrivacyMode } from "@/components/nav-header";
+import { AskStudio } from "@/components/ask-studio";
 import { BlurtingStudio } from "@/components/blurting-studio";
 import { ActiveRecallStudio } from "@/components/active-recall-studio";
 import { FlashcardStudio } from "@/components/flashcard-studio";
-import type { ReviewerSetDetail, StudyMethodType } from "@/components/types";
+import type { ReviewerSetDetail } from "@/components/types";
 
 export function StudyStudioShell({ sessionId }: { sessionId: string }) {
   const [detail, setDetail] = useState<ReviewerSetDetail | null>(null);
-  const [activeMode, setActiveMode] = useState<StudyMethodType>("flashcards");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,10 +38,6 @@ export function StudyStudioShell({ sessionId }: { sessionId: string }) {
       }
       const parsed = data as ReviewerSetDetail;
       setDetail(parsed);
-      setActiveMode(parsed.set.methodType ?? "flashcards");
-      setGlobalPrivacyMode(
-        parsed.set.privacyScope === "external" ? "external" : "local"
-      );
     } catch (err) {
       setError(
         err instanceof Error
@@ -117,20 +108,6 @@ export function StudyStudioShell({ sessionId }: { sessionId: string }) {
             {detail.set.title}
           </h1>
           <div className="flex flex-wrap items-center gap-2">
-            {(() => {
-              const isExternal = detail.set.privacyScope === "external";
-              const label =
-                detail.set.generationMode === "llm"
-                  ? isExternal
-                    ? "External LLM"
-                    : "Local LLM"
-                  : "100% Offline";
-              return (
-                <StatusPill tone={isExternal ? "partial" : "recalled"}>
-                  {label}
-                </StatusPill>
-              );
-            })()}
             {detail.set.sourceMaterialTitles.length > 0 && (
               <span
                 title={detail.set.sourceMaterialTitles.join(" · ")}
@@ -144,13 +121,13 @@ export function StudyStudioShell({ sessionId }: { sessionId: string }) {
               </span>
             )}
             <span className="font-mono text-xs text-ink-muted tabular-nums">
-              {detail.items.length} grounded item
+              {detail.items.length} item
               {detail.items.length === 1 ? "" : "s"}
             </span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        {detail.set.methodType === "flashcards" && <div className="flex flex-wrap items-center gap-2">
           <a
             href={`/api/export/${detail.set.id}?format=anki_csv`}
             download
@@ -159,52 +136,18 @@ export function StudyStudioShell({ sessionId }: { sessionId: string }) {
             <DownloadSimple weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
             Export Anki CSV
           </a>
-        </div>
+        </div>}
       </div>
 
-      {/* Accessible Radix Tabs mode switcher */}
-      <Tabs.Root
-        value={activeMode}
-        onValueChange={(value) => setActiveMode(value as StudyMethodType)}
-        className="space-y-6"
-      >
-        <Tabs.List
-          aria-label="Study studio mode"
-          className="inline-flex flex-wrap rounded-md border border-border-hairline bg-surface p-1"
-        >
-          <Tabs.Trigger
-            value="blurting"
-            className="inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:text-ink data-[state=active]:bg-cta-bg data-[state=active]:text-cta-fg"
-          >
-            <NotePencil weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-            Blurting Canvas
-          </Tabs.Trigger>
-          <Tabs.Trigger
-            value="active_recall"
-            className="inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:text-ink data-[state=active]:bg-cta-bg data-[state=active]:text-cta-fg"
-          >
-            <Lightning weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-            Active Recall
-          </Tabs.Trigger>
-          <Tabs.Trigger
-            value="flashcards"
-            className="inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:text-ink data-[state=active]:bg-cta-bg data-[state=active]:text-cta-fg"
-          >
-            <Cards weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-            FSRS / SM-2 Deck
-          </Tabs.Trigger>
-        </Tabs.List>
-
-        <Tabs.Content value="blurting" className="focus:outline-none">
-          <BlurtingStudio detail={detail} />
-        </Tabs.Content>
-        <Tabs.Content value="active_recall" className="focus:outline-none">
-          <ActiveRecallStudio detail={detail} />
-        </Tabs.Content>
-        <Tabs.Content value="flashcards" className="focus:outline-none">
-          <FlashcardStudio detail={detail} />
-        </Tabs.Content>
-      </Tabs.Root>
+      {(detail.set.methodType === "study_guide" || detail.set.methodType === "quiz") && <AskStudio key={detail.set.id} detail={detail} />}
+      {detail.set.methodType === "blurting" && <BlurtingStudio detail={detail} />}
+      {(detail.set.methodType === "active_recall" || detail.set.methodType === "self_explanation") && <ActiveRecallStudio detail={detail} />}
+      {detail.set.methodType === "flashcards" && <FlashcardStudio detail={detail} />}
+      <Link className="text-sm underline" href={`/library?${new URLSearchParams({
+        tab: "notes",
+        ...(detail.set.spaceId ? { space: detail.set.spaceId } : {}),
+        ...(detail.set.materialId ? { material: detail.set.materialId } : {}),
+      })}`}>Choose the next study activity</Link>
     </div>
   );
 }
