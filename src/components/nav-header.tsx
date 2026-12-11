@@ -4,61 +4,25 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  ShieldCheck,
-  CloudWarning,
   Sun,
   Moon,
   BookOpen,
 } from "@phosphor-icons/react";
-import type { PrivacyScope } from "@/components/types";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Dashboard" },
-  { href: "/discover", label: "Discover" },
-  { href: "/library", label: "Library" },
+  { href: "/", label: "Today" },
+  { href: "/library", label: "Courses" },
+  { href: "/settings", label: "Settings" },
 ] as const;
-
-export const PRIVACY_MODE_EVENT = "basti:privacy-mode-changed";
-const PRIVACY_STORAGE_KEY = "basti-privacy-scope";
-
-export function setGlobalPrivacyMode(scope: PrivacyScope) {
-  try {
-    localStorage.setItem(PRIVACY_STORAGE_KEY, scope);
-    window.dispatchEvent(new CustomEvent(PRIVACY_MODE_EVENT, { detail: scope }));
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
-}
 
 export function NavHeader() {
   const pathname = usePathname();
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [privacyScope, setPrivacyScope] = useState<PrivacyScope>("local");
 
   useEffect(() => {
     const isDark = document.documentElement.classList.contains("dark");
     setTheme(isDark ? "dark" : "light");
 
-    try {
-      const savedScope = localStorage.getItem(PRIVACY_STORAGE_KEY);
-      if (savedScope === "external" || savedScope === "local") {
-        setPrivacyScope(savedScope);
-      }
-    } catch {
-      // default local
-    }
-
-    const handlePrivacyChange = (event: Event) => {
-      const custom = event as CustomEvent<PrivacyScope>;
-      if (custom.detail === "external" || custom.detail === "local") {
-        setPrivacyScope(custom.detail);
-      }
-    };
-
-    window.addEventListener(PRIVACY_MODE_EVENT, handlePrivacyChange);
-    return () => {
-      window.removeEventListener(PRIVACY_MODE_EVENT, handlePrivacyChange);
-    };
   }, []);
 
   const toggleTheme = () => {
@@ -74,7 +38,7 @@ export function NavHeader() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-border-hairline bg-canvas/90 backdrop-blur-sm">
-      <div className="mx-auto flex min-h-14 max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2 sm:flex-nowrap sm:gap-4 sm:px-6 sm:py-0">
+      <div className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2 sm:flex-nowrap sm:gap-4 sm:px-6 sm:py-0">
         <div className="flex min-w-0 items-center gap-3 sm:gap-6">
           <Link
             href="/"
@@ -115,33 +79,6 @@ export function NavHeader() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-          <span
-            role="status"
-            aria-live="polite"
-            title={
-              privacyScope === "local"
-                ? "All documents, local models, and reviews stay on this machine."
-                : "Opt-in external LLM synthesis used for the active reviewer."
-            }
-            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.05em] ${
-              privacyScope === "local"
-                ? "bg-recalled-bg text-recalled-fg"
-                : "bg-partial-bg text-partial-fg"
-            }`}
-          >
-            {privacyScope === "local" ? (
-              <>
-                <ShieldCheck weight="bold" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>100% Local</span>
-              </>
-            ) : (
-              <>
-                <CloudWarning weight="bold" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>External LLM</span>
-              </>
-            )}
-          </span>
-
           <button
             type="button"
             onClick={toggleTheme}

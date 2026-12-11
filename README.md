@@ -40,16 +40,32 @@ npm run test:e2e    # Playwright end-to-end suite
 npm run build       # Production Next.js build
 ```
 
-## Deploying to Vercel
+## Offline app and public demo
 
-1. Import the `colkeaz/basti` repository in Vercel.
-2. Ensure the project uses **Node.js 24.x** (matching `engines.node >= 24.0.0`).
-3. **Environment variables (optional):**
-   - Offline reviewer generation works out of the box with zero API keys.
-   - To enable external LLM generation, configure `AI_GATEWAY_API_KEY` and `BASTI_LLM_MODEL` (see [.env.example](.env.example)).
-4. **Vercel Serverless Notes:**
-   - When `VERCEL` is set and `BASTI_DB_PATH` is unset, Basti automatically stores its SQLite database at `/tmp/basti.db` to avoid read-only filesystem (`EROFS`) errors. Because `/tmp` on Vercel is ephemeral across cold starts and function instances, treat a Vercel deployment without an external database as a demo/ephemeral instance.
-   - Vercel serverless functions enforce a `4.5 MB` request body limit on uploads.
+The public demo in [demo/](demo/) uses sample material. The full Next.js app keeps real notes and progress in a local SQLite database. Start in Library with **Study next**, set an exam date and preferred activity, then choose notes and an optional focus topic. Available activities are Blurting, Active Recall, Self-Explanation, and Flashcards. Quiz and explanation ratings help suggest topics to revisit. Only saved flashcards appear in the due queue.
+
+### Windows pilot
+
+Extract **Basti-windows-x64-ai.zip** and double-click **Start Basti.cmd**. Keep the launcher window open and use **Courses → Ask** to generate a study guide or quiz from course notes. The Windows bundle includes Node, Ollama, and Qwen3 4B. Generation works with the network disconnected. On startup failure, use **Retry AI** to recheck availability, or use **Notes → Study next**.
+
+Keep `%LOCALAPPDATA%\Basti\data` when replacing the app folder. Basti makes a SQLite backup there on the first launch of a different app version. To restore, stop Basti, set aside the current database and its WAL/SHM files, then copy a backup to `basti.db`.
+
+### Build and distribute
+
+On Windows x64, use the same Node 24 version as the verified Windows Node distribution.
+
+```powershell
+npm ci
+npm run build
+$ai = ./scripts/prepare-bundled-ai.ps1
+./scripts/package-windows.ps1 -NodeDirectory C:/path/to/node-win-x64 -AiDirectory $ai
+```
+
+Run the real-model benchmark with `node scripts/eval-ask.cjs` while Basti is running. It uses synthetic notes and removes its evaluation course at the end.
+
+The preparation script verifies the pinned Ollama archive, manifest, and model blobs. It reuses verified Ollama blobs already on the build machine. The packaging workflow produces the ZIP and checksum. For tagged builds, configure `BASTI_R2_BUCKET`, `BASTI_R2_ENDPOINT`, and the `BASTI_R2_ACCESS_KEY` / `BASTI_R2_SECRET_KEY` secrets to publish a versioned copy to R2. Put the bucket's public download URLs in the GitHub release notes. The sample demo links to those release notes.
+
+The full app is designed for loopback access. Hosted use with real student files requires durable storage, user isolation, and an upload path sized for course material.
 
 ## Documentation
 

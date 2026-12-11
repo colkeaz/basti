@@ -56,7 +56,7 @@ export function evaluateDiagnostic(input: DiagnosticInput): DiagnosticRecommenda
       primaryMethod: "Interleaved Practice",
       primaryMethodKey: "active_recall",
       secondaryMethod: "Feynman Self-Explanation",
-      secondaryMethodKey: "blurting",
+      secondaryMethodKey: "self_explanation",
       rationale: "Mix problem types to practice choosing the right technique. Explain each step from memory to uncover gaps in your reasoning.",
       cadence: `Spend ${recallMinutes} minutes daily solving mixed problems and ${feedbackMinutes} minutes explaining and checking your steps.`,
       citations: [interleaving, explanation, retrieval],
@@ -65,6 +65,7 @@ export function evaluateDiagnostic(input: DiagnosticInput): DiagnosticRecommenda
   const scores: Record<StudyMethodType, number> = {
     blurting: (materialType === "concepts_prose" ? 4 : 0) + (daysUntilExam <= 2 ? 3 : 0)
       + (domain === "humanities" ? 1 : 0) + (familiarity === "reviewing" ? 1 : 0),
+    self_explanation: materialType === "concepts_prose" && daysUntilExam > 2 ? 7 : 0,
     flashcards: (materialType === "facts_terms" ? 5 : 0) + (daysUntilExam >= 3 ? 4 : 0)
       + (domain === "languages" || domain === "medicine_law" ? 1 : 0),
     active_recall: 2 + (familiarity === "beginner" ? 1 : 0) + (dailyMinutes < 15 ? 1 : 0),
@@ -75,6 +76,13 @@ export function evaluateDiagnostic(input: DiagnosticInput): DiagnosticRecommenda
       ? "flashcards"
       : (Object.keys(scores) as StudyMethodType[]).sort((left, right) => scores[right] - scores[left])[0];
 
+  if (primary === "self_explanation") return {
+    primaryMethod: "Self-Explanation", primaryMethodKey: primary,
+    secondaryMethod: "Active Recall", secondaryMethodKey: "active_recall",
+    rationale: "Explain the concept in your own words, then check the explanation against your notes.",
+    cadence: `Spend ${recallMinutes} minutes explaining and ${feedbackMinutes} minutes checking and retrieving details.`,
+    citations: [explanation, retrieval],
+  };
   if (primary === "flashcards") {
     return {
       primaryMethod: "FSRS Spaced Repetition",

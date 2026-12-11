@@ -31,6 +31,7 @@ const RATINGS = [
 ];
 
 export function ActiveRecallStudio({ detail }: { detail: ReviewerSetDetail }) {
+  const explaining = detail.set.methodType === "self_explanation";
   const items = detail.items;
   const [index, setIndex] = useState(0);
   const [attempt, setAttempt] = useState("");
@@ -89,13 +90,12 @@ export function ActiveRecallStudio({ detail }: { detail: ReviewerSetDetail }) {
     const durationMs = Math.max(0, Date.now() - itemStartedAt.current);
 
     try {
-      const res = await fetch("/api/study/srs/review", {
+      const res = await fetch("/api/study/practice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           studyItemId: current.id,
           rating,
-          algorithm: "fsrs",
           durationMs,
         }),
       });
@@ -135,7 +135,7 @@ export function ActiveRecallStudio({ detail }: { detail: ReviewerSetDetail }) {
       const isTyping =
         target?.tagName === "TEXTAREA" || target?.tagName === "INPUT";
 
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !revealed && current) {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !revealed && current && (!explaining || attempt.trim())) {
         e.preventDefault();
         setRevealed(true);
         return;
@@ -143,7 +143,7 @@ export function ActiveRecallStudio({ detail }: { detail: ReviewerSetDetail }) {
 
       if (isTyping) return;
 
-      if (e.code === "Space" && !revealed && current) {
+      if (e.code === "Space" && !revealed && current && (!explaining || attempt.trim())) {
         e.preventDefault();
         setRevealed(true);
       } else if (
@@ -277,7 +277,7 @@ export function ActiveRecallStudio({ detail }: { detail: ReviewerSetDetail }) {
 
       <Card padding="lg" className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <StatusPill tone="neutral">Effort-Before-Reveal</StatusPill>
+
           <div className="flex items-center gap-2">
             {current.groundingStatus === "unverified" && (
               <StatusPill
@@ -287,13 +287,7 @@ export function ActiveRecallStudio({ detail }: { detail: ReviewerSetDetail }) {
                 Unverified
               </StatusPill>
             )}
-            <StatusPill
-              tone={detail.set.generationMode === "llm" ? "partial" : "recalled"}
-            >
-              {detail.set.generationMode === "llm"
-                ? "LLM-Assisted"
-                : "Offline-Extracted"}
-            </StatusPill>
+
           </div>
         </div>
 
@@ -306,7 +300,7 @@ export function ActiveRecallStudio({ detail }: { detail: ReviewerSetDetail }) {
             htmlFor="active-recall-attempt"
             className="block text-xs font-medium uppercase tracking-[0.05em] text-ink-muted"
           >
-            Your Retrieval Attempt (autosaved locally)
+            {explaining ? "Your explanation" : "Your retrieval attempt"} (autosaved locally)
           </label>
           <textarea
             id="active-recall-attempt"
@@ -323,7 +317,7 @@ export function ActiveRecallStudio({ detail }: { detail: ReviewerSetDetail }) {
             <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
               <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> or <Kbd>Space</Kbd> to reveal
             </span>
-            <Button variant="primary" onClick={() => setRevealed(true)}>
+            <Button variant="primary" disabled={explaining && !attempt.trim()} onClick={() => setRevealed(true)}>
               <Eye weight="bold" className="h-4 w-4" aria-hidden="true" />
               Reveal Reference Answer
             </Button>
@@ -335,8 +329,9 @@ export function ActiveRecallStudio({ detail }: { detail: ReviewerSetDetail }) {
           >
             <div className="space-y-2">
               <p className="text-xs font-medium uppercase tracking-[0.05em] text-ink-muted">
-                Grounded Reference Answer
+                {explaining ? "Check your explanation against the source" : "Grounded reference answer"}
               </p>
+              {explaining && <p className="text-sm text-ink-muted">Check that you covered the main idea, explained the connection, and used the terminology correctly.</p>}
               <p className="prose-measure text-base leading-relaxed text-ink">
                 {current.answer}
               </p>

@@ -58,6 +58,19 @@ CREATE TABLE IF NOT EXISTS blurt_attempt (
   section_label TEXT NOT NULL, user_text TEXT NOT NULL, duration_seconds INTEGER NOT NULL,
   coverage_score REAL NOT NULL, gap_report_json TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS practice_attempt (
+  id TEXT PRIMARY KEY NOT NULL, study_item_id TEXT NOT NULL REFERENCES study_item(id) ON DELETE CASCADE,
+  rating INTEGER NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quiz_run (
+  id TEXT PRIMARY KEY NOT NULL, reviewer_set_id TEXT NOT NULL REFERENCES reviewer_set(id) ON DELETE CASCADE,
+  answers_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS practice_item_idx ON practice_attempt(study_item_id, created_at);
+CREATE TABLE IF NOT EXISTS saved_gap (
+  attempt_id TEXT PRIMARY KEY NOT NULL REFERENCES blurt_attempt(id) ON DELETE CASCADE,
+  deck_id TEXT NOT NULL REFERENCES reviewer_set(id) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS diagnostic_profile_idx ON diagnostic_result(profile_id);
 CREATE UNIQUE INDEX IF NOT EXISTS chunk_material_idx ON source_chunk(material_id, chunk_index);
 CREATE INDEX IF NOT EXISTS reviewer_material_idx ON reviewer_set(material_id);
@@ -80,6 +93,19 @@ function openDatabase() {
     try {
       sqlite.transaction(() => {
         sqlite.exec(bootstrap);
+        if (!sqlite.prepare("SELECT 1 FROM sqlite_master WHERE name = 'source_chunk_fts'").get()) {
+          sqlite.exec(`
+            CREATE VIRTUAL TABLE source_chunk_fts USING fts5(section_heading, content, content='source_chunk', content_rowid='rowid');
+            INSERT INTO source_chunk_fts(source_chunk_fts) VALUES ('rebuild');
+            CREATE TRIGGER source_chunk_fts_insert AFTER INSERT ON source_chunk BEGIN
+              INSERT INTO source_chunk_fts(rowid, section_heading, content) VALUES (new.rowid, new.section_heading, new.content);
+            END;
+            CREATE TRIGGER source_chunk_fts_delete AFTER DELETE ON source_chunk BEGIN
+              INSERT INTO source_chunk_fts(source_chunk_fts, rowid, section_heading, content)
+                VALUES ('delete', old.rowid, old.section_heading, old.content);
+            END;
+          `);
+        }
         const materialColumns = sqlite.pragma("table_info(material)") as { name: string }[];
         if (!materialColumns.some(({ name }) => name === "space_id")) {
           sqlite.exec("ALTER TABLE material ADD COLUMN space_id TEXT REFERENCES space(id) ON DELETE CASCADE");

@@ -28,11 +28,12 @@ import {
   EmptyState,
   StatusPill,
 } from "@/components/ui/primitives";
-import { setGlobalPrivacyMode } from "@/components/nav-header";
+import { AskBasti, SavedWork } from "@/components/ask-basti";
 import {
   BatchUploadPanel,
   formatBytes,
 } from "@/components/batch-upload-panel";
+import { GuidedStudy } from "@/components/guided-study";
 import { SpaceReviewerGenerator } from "@/components/space-reviewer-generator";
 import type {
   DeleteMaterialResponse,
@@ -50,6 +51,7 @@ const METHOD_META: Record<
   StudyMethodType,
   { label: string; shortDesc: string }
 > = {
+  self_explanation: { label: "Self-Explanation", shortDesc: "Teach the concept in your own words, then compare with the source." },
   blurting: {
     label: "Blurting",
     shortDesc: "Blank-page free recall + concept gap diff",
@@ -117,11 +119,17 @@ function clearMaterialDrafts(
 export function LibraryWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const defaultTab = requestedTab === "notes" || requestedTab === "saved" ? requestedTab
+    : searchParams.get("recommended") || (searchParams.get("material") && requestedTab !== "ask") ? "notes" : "ask";
+  const [tab, setTab] = useState<"ask" | "notes" | "saved">(defaultTab);
+  useEffect(() => setTab(defaultTab), [defaultTab]);
   const spaceParam = searchParams.get("space");
   const recommendedParam = searchParams.get("recommended");
   const initialMethod: StudyMethodType =
     recommendedParam === "blurting" ||
     recommendedParam === "active_recall" ||
+    recommendedParam === "self_explanation" ||
     recommendedParam === "flashcards"
       ? recommendedParam
       : "blurting";
@@ -173,12 +181,15 @@ export function LibraryWorkspace() {
   >({});
   const [llmConsent, setLlmConsent] = useState<Record<string, boolean>>({});
   const [maxItemsMap, setMaxItemsMap] = useState<Record<string, number>>({});
+  const [focusByMaterial, setFocusByMaterial] = useState<Record<string, string>>({});
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const [generatedBanner, setGeneratedBanner] = useState<{
     materialId: string;
     reviewerSetId: string;
     itemCount: number;
     unverifiedCount: number;
+    excerptCount: number;
+    requestedCount: number;
     methodType: StudyMethodType;
   } | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -494,6 +505,7 @@ export function LibraryWorkspace() {
           generationMode,
           maxItems,
           allowExternalLlm,
+          focus: focusByMaterial[material.id],
         }),
       });
       const data = (await res.json().catch(() => ({}))) as Partial<
@@ -507,15 +519,13 @@ export function LibraryWorkspace() {
         );
       }
 
-      const resolvedScope =
-        data.privacyScope === "external" ? "external" : "local";
-      setGlobalPrivacyMode(resolvedScope);
-
       setGeneratedBanner({
         materialId: material.id,
         reviewerSetId: data.reviewerSetId ?? "",
         itemCount: data.itemCount ?? 0,
         unverifiedCount: data.unverifiedCount ?? 0,
+        excerptCount: data.excerptCount ?? 0,
+        requestedCount: data.requestedCount ?? maxItems,
         methodType,
       });
       await refreshAll();
@@ -565,13 +575,10 @@ export function LibraryWorkspace() {
   };
 
   return (
-    <div className="space-y-8">
-      {/* Space Switcher Strip */}
-      <section aria-label="Course Spaces" className="space-y-3">
+    <div className="grid gap-6 md:grid-cols-[13rem_minmax(0,1fr)]">
+      <section aria-label="Course Spaces" className="space-y-3 md:border-r md:border-border-hairline md:pr-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs font-medium uppercase tracking-[0.06em] text-ink-muted">
-            Course Spaces
-          </p>
+          <h1 className="font-editorial text-xl">Courses</h1>
           <Button
             variant="primary"
             size="sm"
@@ -585,7 +592,7 @@ export function LibraryWorkspace() {
           </Button>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 md:flex-col">
           {spaces.map((space) => {
             const active = selectedSpaceKey === space.id;
             return (
@@ -602,9 +609,7 @@ export function LibraryWorkspace() {
               >
                 <FolderOpen weight="bold" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span className="max-w-[180px] truncate">{space.title}</span>
-                <span className="font-mono text-[11px] opacity-80 tabular-nums">
-                  {space.materialCount}L · {space.reviewerSetCount}R
-                </span>
+
               </button>
             );
           })}
@@ -628,56 +633,34 @@ export function LibraryWorkspace() {
         </div>
       </section>
 
-      {/* Active Space Header */}
-      {activeSpace && (
-        <Card padding="md" className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-editorial text-2xl font-medium text-ink">
-                {activeSpace.title}
-              </h2>
-              <StatusPill tone="neutral">
-                {activeSpace.materialCount} lecture
-                {activeSpace.materialCount === 1 ? "" : "s"}
-              </StatusPill>
-              <StatusPill tone="citation">
-                {activeSpace.reviewerSetCount} reviewer
-                {activeSpace.reviewerSetCount === 1 ? "" : "s"}
-              </StatusPill>
-            </div>
-            {activeSpace.description ? (
-              <p className="prose-measure text-sm text-ink-muted">
-                {activeSpace.description}
-              </p>
-            ) : (
-              <p className="text-xs text-ink-muted">
-                {activeSpace.chunkCount} citation-anchored chunks across{" "}
-                {activeSpace.readyMaterialCount} ready lecture
-                {activeSpace.readyMaterialCount === 1 ? "" : "s"}.
-              </p>
-            )}
+      <div className="min-w-0">
+      <header className="flex flex-wrap items-center justify-between gap-3 pb-4">
+        <h2 className="font-editorial text-3xl">{activeSpace?.title ?? "Unfiled notes"}</h2>
+        {activeSpace && <details className="relative text-sm">
+          <summary className="cursor-pointer rounded-md px-2 py-1 text-ink-muted">Course settings</summary>
+          <div className="absolute right-0 z-20 mt-1 grid min-w-40 gap-2 rounded-lg border border-border-hairline bg-surface p-2 shadow-sm">
+            <Button variant="ghost" size="sm" onClick={() => openEditSpaceDialog(activeSpace)}>Rename / Edit</Button>
+            <Button variant="danger" size="sm" onClick={() => setDeleteSpaceTarget(activeSpace)}>Delete Space</Button>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => openEditSpaceDialog(activeSpace)}
-            >
-              <PencilSimple weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-              Rename / Edit
-            </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={() => setDeleteSpaceTarget(activeSpace)}
-            >
-              <Trash weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-              Delete Space
-            </Button>
-          </div>
-        </Card>
-      )}
+        </details>}
+      </header>
+      <nav aria-label="Course workspace" className="flex gap-5 border-b border-border-hairline">
+        {(["ask", "notes", "saved"] as const).map((pane) => <button key={pane} type="button"
+          aria-current={tab === pane ? "page" : undefined} onClick={() => setTab(pane)}
+          className={`border-b-2 px-1 pb-2 text-sm transition-colors ${tab === pane ? "border-cta-bg font-semibold text-ink" : "border-transparent text-ink-muted hover:text-ink"}`}>
+          {{ ask: "Ask", notes: "Notes", saved: "Saved" }[pane]}
+        </button>)}
+      </nav>
+      {tab === "ask" && selectedSpaceKey !== "unfiled" && !activeSpace && <p role="status" className="py-8 text-sm text-ink-muted">Loading course?</p>}
+      {tab === "ask" && (selectedSpaceKey === "unfiled" || activeSpace) && <AskBasti key={activeSpace?.id ?? "unfiled"} space={activeSpace} materials={materials}
+        initialPrompt={searchParams.get("draft") ?? undefined} initialFocus={searchParams.get("focus") ?? undefined}
+        initialSources={searchParams.getAll("source")} onGenerated={refreshAll} onNotes={() => setTab("notes")} />}
+      {tab === "saved" && <div className="basti-pane py-5"><SavedWork sets={[
+        ...(activeSpace?.reviewerSets ?? []), ...materials.flatMap((material) => material.reviewerSets),
+      ]} /></div>}
+      <div hidden={tab !== "notes"} className="basti-pane space-y-6 py-5">
+      <GuidedStudy key={activeSpace?.id ?? "unfiled"} space={activeSpace} materials={materials}
+        initialMaterial={searchParams.get("material")} suggested={recommendedParam ? initialMethod : undefined} />
 
       {/* Multi-File Batch Upload & Paste Panel */}
       <BatchUploadPanel
@@ -755,12 +738,12 @@ export function LibraryWorkspace() {
 
         {generatedBanner && (
           <AlertBanner
-            tone={generatedBanner.unverifiedCount > 0 ? "warning" : "success"}
-            title={`Generated ${generatedBanner.itemCount} ${METHOD_META[generatedBanner.methodType].label} items`}
+            tone={generatedBanner.itemCount < generatedBanner.requestedCount ? "warning" : "success"}
+            title={`Generated ${generatedBanner.itemCount} ${METHOD_META[generatedBanner.methodType].label} items from ${generatedBanner.excerptCount} source passages`}
             description={
-              generatedBanner.unverifiedCount > 0
-                ? `${generatedBanner.unverifiedCount} item(s) flagged as unverified grounding and marked with a warning badge.`
-                : "100% of items passed verbatim source-grounding verification."
+              generatedBanner.itemCount < generatedBanner.requestedCount
+              ? `Requested ${generatedBanner.requestedCount} items. Try a different focus or use offline generation for more practice.`
+              : undefined
             }
             action={
               <Link
@@ -1020,7 +1003,7 @@ export function LibraryWorkspace() {
                               }`}
                             >
                               <ShieldCheck weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-                              100% Offline
+                              Quick extraction
                             </button>
                             <button
                               type="button"
@@ -1038,7 +1021,7 @@ export function LibraryWorkspace() {
                               }`}
                             >
                               <Sparkle weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-                              LLM (Opt-In)
+                              AI generation
                             </button>
                           </div>
                         </div>
@@ -1097,6 +1080,11 @@ export function LibraryWorkspace() {
 
                       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                         <span className="text-xs text-ink-muted">
+                          <label className="mb-2 grid gap-1 text-sm">Focus topic (optional)
+                            <input className="rounded border border-border-control bg-canvas p-2" maxLength={200}
+                              value={focusByMaterial[material.id] ?? ""}
+                              onChange={(e) => setFocusByMaterial((all) => ({ ...all, [material.id]: e.target.value }))} />
+                          </label>
                           {METHOD_META[method].shortDesc}
                         </span>
                         <Button
@@ -1140,7 +1128,7 @@ export function LibraryWorkspace() {
                                   {set.title}
                                 </span>
                                 <StatusPill tone="citation">
-                                  {METHOD_META[set.methodType]?.label ??
+                                  {(METHOD_META as Partial<Record<string, { label: string }>>)[set.methodType]?.label ??
                                     set.methodType}
                                 </StatusPill>
                                 <StatusPill
@@ -1187,6 +1175,9 @@ export function LibraryWorkspace() {
           </div>
         )}
       </section>
+
+      </div>
+      </div>
 
       {/* New Space Dialog */}
       <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>

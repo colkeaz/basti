@@ -8,3 +8,5 @@
 *.tsbuildinfo
 .env*
 !.env.example
+
+/dist/

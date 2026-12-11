@@ -1,0 +1,61 @@
+name: Basti Windows package
+on:
+  workflow_dispatch:
+  push:
+    tags: [v*]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.15.0
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+      - shell: pwsh
+        run: |
+          $version = node -v
+          $name = "node-$version-win-x64"
+          $url = "https://nodejs.org/dist/$version"
+          Invoke-WebRequest "$url/$name.zip" -OutFile "$env:RUNNER_TEMP/$name.zip"
+          $checksums = (Invoke-WebRequest "$url/SHASUMS256.txt").Content
+          $line = ($checksums -split '\n') | Where-Object { $_.Trim().EndsWith(" $name.zip") }
+          $expected = ($line -split '\s+')[0]
+          if ((Get-FileHash "$env:RUNNER_TEMP/$name.zip").Hash.ToLowerInvariant() -ne $expected) {
+            throw 'Node distribution checksum mismatch.'
+          }
+          Expand-Archive "$env:RUNNER_TEMP/$name.zip" -DestinationPath $env:RUNNER_TEMP
+          $ai = ./scripts/prepare-bundled-ai.ps1
+          ./scripts/package-windows.ps1 -NodeDirectory "$env:RUNNER_TEMP/$name" -AiDirectory $ai
+      - uses: actions/upload-artifact@v4
+        if: vars.BASTI_R2_BUCKET == '' || !startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: Basti-windows-x64-ai
+          compression-level: 0
+          include-hidden-files: true
+          path: |
+            dist/Basti-windows-x64-ai.zip
+            dist/Basti-windows-x64-ai.zip.sha256
+
+      - name: Upload versioned download to R2
+        if: startsWith(github.ref, 'refs/tags/v') && vars.BASTI_R2_BUCKET != ''
+        shell: pwsh
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.BASTI_R2_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BASTI_R2_SECRET_KEY }}
+          AWS_DEFAULT_REGION: auto
+          BASTI_R2_BUCKET: ${{ vars.BASTI_R2_BUCKET }}
+          BASTI_R2_ENDPOINT: ${{ vars.BASTI_R2_ENDPOINT }}
+        run: |
+          $files = @('Basti-windows-x64-ai.zip', 'Basti-windows-x64-ai.zip.sha256')
+          foreach ($file in $files) {
+            aws s3 cp "dist/$file" "s3://$env:BASTI_R2_BUCKET/$env:GITHUB_REF_NAME/$file" --endpoint-url $env:BASTI_R2_ENDPOINT --only-show-errors
+            if ($LASTEXITCODE) { throw "R2 upload failed for $file." }
+          }

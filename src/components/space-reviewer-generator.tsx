@@ -15,7 +15,6 @@ import {
   Card,
   StatusPill,
 } from "@/components/ui/primitives";
-import { setGlobalPrivacyMode } from "@/components/nav-header";
 import type {
   GenerateReviewerResponse,
   GenerationMode,
@@ -28,6 +27,7 @@ const METHOD_META: Record<
   StudyMethodType,
   { label: string; shortDesc: string }
 > = {
+  self_explanation: { label: "Self-Explanation", shortDesc: "Teach the concept in your own words, then compare with the source." },
   blurting: {
     label: "Blurting",
     shortDesc: "Blank-page free recall + cross-lecture concept gap diff",
@@ -68,6 +68,7 @@ export function SpaceReviewerGenerator({
   const [consentedSelectionKey, setConsentedSelectionKey] = useState<
     string | null
   >(null);
+  const [focus, setFocus] = useState("");
   const [customTitle, setCustomTitle] = useState("");
   const [maxItems, setMaxItems] = useState(20);
   const [generating, setGenerating] = useState(false);
@@ -76,6 +77,8 @@ export function SpaceReviewerGenerator({
     reviewerSetId: string;
     itemCount: number;
     unverifiedCount: number;
+    excerptCount: number;
+    requestedCount: number;
     methodType: StudyMethodType;
   } | null>(null);
 
@@ -152,6 +155,7 @@ export function SpaceReviewerGenerator({
           methodType,
           generationMode,
           maxItems,
+          focus,
           allowExternalLlm: generationMode === "llm" && llmConsent,
         }),
       });
@@ -167,14 +171,12 @@ export function SpaceReviewerGenerator({
         );
       }
 
-      const resolvedScope =
-        data.privacyScope === "external" ? "external" : "local";
-      setGlobalPrivacyMode(resolvedScope);
-
       setGeneratedBanner({
         reviewerSetId: data.reviewerSetId ?? "",
         itemCount: data.itemCount ?? 0,
         unverifiedCount: data.unverifiedCount ?? 0,
+        excerptCount: data.excerptCount ?? 0,
+        requestedCount: data.requestedCount ?? maxItems,
         methodType,
       });
       setCustomTitle("");
@@ -335,7 +337,7 @@ export function SpaceReviewerGenerator({
               }`}
             >
               <ShieldCheck weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-              100% Offline
+              Quick extraction
             </button>
             <button
               type="button"
@@ -348,7 +350,7 @@ export function SpaceReviewerGenerator({
               }`}
             >
               <Sparkle weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />
-              LLM (Opt-In)
+              AI generation
             </button>
           </div>
         </div>
@@ -425,12 +427,12 @@ export function SpaceReviewerGenerator({
 
       {generatedBanner && (
         <AlertBanner
-          tone={generatedBanner.unverifiedCount > 0 ? "warning" : "success"}
-          title={`Generated ${generatedBanner.itemCount} ${METHOD_META[generatedBanner.methodType].label} items for ${space.title}`}
+          tone={generatedBanner.itemCount < generatedBanner.requestedCount ? "warning" : "success"}
+          title={`Generated ${generatedBanner.itemCount} ${METHOD_META[generatedBanner.methodType].label} items for ${space.title} from ${generatedBanner.excerptCount} source passages`}
           description={
-            generatedBanner.unverifiedCount > 0
-              ? `${generatedBanner.unverifiedCount} item(s) flagged as unverified grounding.`
-              : "100% of items passed verbatim source-grounding verification."
+            generatedBanner.itemCount < generatedBanner.requestedCount
+              ? `Requested ${generatedBanner.requestedCount} items. Try a different focus or use offline generation for more practice.`
+              : undefined
           }
           action={
             <Link
@@ -446,6 +448,10 @@ export function SpaceReviewerGenerator({
 
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <span className="text-xs text-ink-muted">
+          <label className="mb-2 grid gap-1 text-sm">Focus topic (optional)
+            <input className="rounded border border-border-control bg-canvas p-2" maxLength={200} value={focus}
+              onChange={(e) => setFocus(e.target.value)} />
+          </label>
           {METHOD_META[methodType].shortDesc}
         </span>
         <Button
@@ -484,7 +490,7 @@ export function SpaceReviewerGenerator({
                       {set.title}
                     </span>
                     <StatusPill tone="citation">
-                      {METHOD_META[set.methodType]?.label ?? set.methodType}
+                      {(METHOD_META as Partial<Record<string, { label: string }>>)[set.methodType]?.label ?? set.methodType}
                     </StatusPill>
                     <StatusPill tone={isExternal ? "partial" : "recalled"}>
                       {scopeLabel}

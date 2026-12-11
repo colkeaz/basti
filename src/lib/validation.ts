@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 export const idSchema = z.string().uuid();
-export const studyMethodSchema = z.enum(["blurting", "active_recall", "flashcards"]);
+export const studyMethodSchema = z.enum(["blurting", "active_recall", "flashcards", "self_explanation"]);
+export const artifactKindSchema = z.enum(["study_guide", "quiz"]);
+export const reviewerKindSchema = z.union([studyMethodSchema, artifactKindSchema]);
+export type ReviewerKind = z.infer<typeof reviewerKindSchema>;
 export const generationModeSchema = z.enum(["offline", "llm"]);
 export const algorithmSchema = z.enum(["fsrs", "sm2"]);
 export const ratingSchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
@@ -55,13 +58,15 @@ export const generateSchema = z.object({
   methodType: studyMethodSchema,
   generationMode: generationModeSchema.default("offline"),
   maxItems: z.int().min(1).max(50).default(20),
+  focus: z.string().trim().max(200).optional(),
+  section: z.string().trim().max(300).optional(),
   allowExternalLlm: z.boolean().default(false),
 }).refine((v) => Boolean(v.materialId) !== Boolean(v.spaceId), {
   message: "Choose one material or one space.",
 }).refine((v) => !v.materialIds || Boolean(v.spaceId), {
   path: ["materialIds"],
   message: "Material selections require a space.",
-}).refine((value) => value.generationMode !== "llm" || value.allowExternalLlm, {
+}).refine((value) => value.generationMode !== "llm" || value.allowExternalLlm || Boolean(process.env.BASTI_OLLAMA_MODEL?.trim()), {
   path: ["allowExternalLlm"],
   message: "Enable external language model access for this material.",
 });

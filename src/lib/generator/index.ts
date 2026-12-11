@@ -11,6 +11,7 @@ export const itemTypeForMethod: Record<StudyMethodType, ItemType> = {
   flashcards: "flashcard",
   active_recall: "question",
   blurting: "concept",
+  self_explanation: "question",
 };
 
 export function interleaveChunksByMaterial(chunks: readonly SourceChunk[]): readonly SourceChunk[] {
@@ -38,18 +39,18 @@ export async function generateReviewer(
   request: GenerationRequest,
   mode: GenerationMode,
   allowExternalLlm: boolean,
-): Promise<ReturnType<typeof verifyGrounding> & { privacyScope: PrivacyScope }> {
-  if (mode === "llm" && !allowExternalLlm) {
+): Promise<ReturnType<typeof verifyGrounding> & { privacyScope: PrivacyScope; excerptCount: number }> {
+  if (mode === "llm" && !process.env.BASTI_OLLAMA_MODEL?.trim() && !allowExternalLlm) {
     throw new ApiError(400, "LLM_CONSENT_REQUIRED", "Enable language model access for this material first.");
   }
-  const chunks = interleaveChunksByMaterial(request.chunks);
+  const chunks = request.chunks;
   const orderedRequest = { ...request, chunks };
   const { materialType, materialsById, includeMaterialTitleInCitation } = request;
   if (mode === "llm") {
     const { llmGenerator } = await import("./llm");
-    const { candidates, privacyScope } = await llmGenerator.generate(orderedRequest);
-    return { ...verifyGrounding(candidates, chunks, materialType, materialsById, includeMaterialTitleInCitation), privacyScope };
+    const { candidates, privacyScope, excerpts } = await llmGenerator.generate(orderedRequest);
+    return { ...verifyGrounding(candidates, excerpts, materialType, materialsById, includeMaterialTitleInCitation, true), privacyScope, excerptCount: excerpts.length };
   }
   const candidates = await offlineGenerator.generate(orderedRequest);
-  return { ...verifyGrounding(candidates, chunks, materialType, materialsById, includeMaterialTitleInCitation), privacyScope: "local" };
+  return { ...verifyGrounding(candidates, chunks, materialType, materialsById, includeMaterialTitleInCitation), privacyScope: "local", excerptCount: chunks.length };
 }

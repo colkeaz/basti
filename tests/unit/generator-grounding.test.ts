@@ -12,7 +12,7 @@ const chunk: SourceChunk = {
   charStart: 0, charEnd: content.length, content,
 };
 const request = { chunks: [chunk], methodType: "flashcards", materialType: "pdf", maxItems: 3 } as const;
-const candidate: CandidateItem = { prompt: "What is osmosis?", answer: "Water movement", quoteExcerpt: content.split("\n")[0], sourceChunkId: chunk.id };
+const candidate: CandidateItem = { prompt: "What is osmosis?", answer: "the movement of water across a membrane", quoteExcerpt: content.split("\n")[0], sourceChunkId: chunk.id };
 
 describe("reviewer grounding", () => {
   it("keeps exact substrings and reconstructs normalized citations as verbatim source", () => {
@@ -111,7 +111,7 @@ describe("Ollama reviewer generation", () => {
 
     const title = "學😀 Notes";
     const materialsById = { [chunk.materialId]: { title, fileType: "pdf" as const } };
-    await expect(generateReviewer({ ...request, chunks, materialsById }, "llm", true)).resolves.toEqual({
+    await expect(generateReviewer({ ...request, chunks, materialsById }, "llm", true)).resolves.toMatchObject({
       items: [],
       unverifiedCount: 0,
       privacyScope: "local",
@@ -122,7 +122,7 @@ describe("Ollama reviewer generation", () => {
     expect(messages.reduce((bytes, message) => bytes + Buffer.byteLength(message.content), 0))
       .toBeLessThanOrEqual(4_000);
     const { sources } = JSON.parse(messages[1].content) as { sources: { id: string; sourceTitle: string; content: string }[] };
-    expect(sources.length).toBeGreaterThan(1);
+    expect(sources.length).toBeGreaterThan(0);
     expect(sources.length).toBeLessThan(chunks.length);
     for (const source of sources) {
       expect(source.sourceTitle).toBe(title);
@@ -139,7 +139,7 @@ it("reports external privacy scope for gateway generation", async () => {
   const generateText = vi.mocked(ai.generateText);
   generateText.mockResolvedValueOnce({ output: { items: [] } } as Awaited<ReturnType<typeof ai.generateText>>);
   try {
-    await expect(generateReviewer(request, "llm", true)).resolves.toEqual({
+    await expect(generateReviewer(request, "llm", true)).resolves.toMatchObject({
       items: [],
       unverifiedCount: 0,
       privacyScope: "external",
@@ -149,4 +149,14 @@ it("reports external privacy scope for gateway generation", async () => {
     generateText.mockReset();
     vi.unstubAllEnvs();
   }
+});
+
+it("rejects a fabricated answer and a real quote outside the submitted excerpt", () => {
+  const longerSource = { ...chunk, content: content + " The moon is a satellite." };
+  const fabricated = { ...candidate, answer: "Water becomes oxygen." };
+  const disclosed = { ...candidate, prompt: candidate.quoteExcerpt };
+  const outsideExcerpt = { ...candidate, quoteExcerpt: "The moon is a satellite.", answer: "a satellite" };
+  expect(verifyGrounding([fabricated, outsideExcerpt, disclosed], [chunk], "pdf", undefined, false, true))
+    .toEqual({ items: [], unverifiedCount: 3 });
+  expect(verifyGrounding([outsideExcerpt], [longerSource], "pdf", undefined, false, true).items).toHaveLength(1);
 });

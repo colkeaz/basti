@@ -107,7 +107,7 @@ for (const file of validNotes) {
 }
 
 test("raster-only PDF is accepted with an actionable optical character recognition warning", async ({ page, materialIds }) => {
-  await page.goto("/library");
+  await page.goto("/library?tab=notes");
   const uploadPosted = page.waitForResponse((response) =>
     new URL(response.url()).pathname === "/api/materials" && response.request().method() === "POST",
   );
@@ -155,7 +155,7 @@ test("drops generated citations with an absent quote or an unknown source chunk"
       modelCalls += 1;
       const supported = {
         prompt: supportedPrompt,
-        answer: "Over the land surface.",
+        answer: quoteExcerpt,
         sourceChunkId: source.id,
         quoteExcerpt,
       };
@@ -314,7 +314,7 @@ async function listSpaceMaterials(request: APIRequestContext, spaceId: string) {
 test("creates a Course Space, ingests a mixed batch, and studies all or selected lectures", async ({ page, request, spaceIds }) => {
   test.setTimeout(60_000);
   const title = "Field Methods " + randomUUID();
-  await page.goto("/library");
+  await page.goto("/library?tab=notes");
   await page.getByRole("button", { name: "New Space" }).click();
   const createDialog = page.getByRole("dialog", { name: "Create Course Space" });
   await createDialog.getByLabel("Space Title").fill(title);
@@ -424,7 +424,7 @@ test("moves an unfiled lecture and hard-deletes its Space with browser drafts", 
   const moved = unfiled.find(({ id }) => id === movedId)!;
   const unrelatedSet = await generateOffline(request, unrelatedId, "blurting", 1);
 
-  await page.goto("/library?space=unfiled");
+  await page.goto("/library?space=unfiled&tab=notes");
   const movePosted = page.waitForResponse((response) =>
     new URL(response.url()).pathname === "/api/materials/" + movedId && response.request().method() === "PATCH",
   );
@@ -478,6 +478,7 @@ test("moves an unfiled lecture and hard-deletes its Space with browser drafts", 
     }));
     for (const check of checks) expect(check.count(), check.table).toBeGreaterThan(0);
 
+    await page.getByText("Course settings", { exact: true }).click();
     await page.getByRole("button", { name: "Delete Space", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Hard-delete Space?" });
     const deletionPosted = page.waitForResponse((response) =>
@@ -502,5 +503,88 @@ test("moves an unfiled lecture and hard-deletes its Space with browser drafts", 
     ]);
   } finally {
     db.close();
+  }
+});
+
+test("guides a student into self-explanation and resumes the same reviewer", async ({ page, request, materialIds }) => {
+  const materialId = await uploadNotes(request, materialIds);
+  await page.goto("/library?material=" + materialId);
+  const guided = page.locator("#study-next");
+  await guided.getByText("Study goal and preferences").click();
+  await guided.getByLabel("Preferred activity").selectOption("self_explanation");
+  await guided.getByRole("button", { name: "Start study session" }).click();
+  await expect(page).toHaveURL(/study\//);
+  const reviewerUrl = page.url();
+  const reveal = page.getByRole("button", { name: "Reveal Reference Answer" });
+  await expect(reveal).toBeDisabled();
+  await page.getByLabel(/Your explanation/).fill("I think the water moves downhill.");
+  await page.reload();
+  await expect(page.getByLabel(/Your explanation/)).toHaveValue("I think the water moves downhill.");
+  await reveal.click();
+  await expect(page.getByText("Check your explanation against the source")).toBeVisible();
+  await page.getByRole("link", { name: "Choose the next study activity" }).click();
+  await expect(guided.getByRole("combobox", { name: "Activity", exact: true })).toHaveValue("self_explanation");
+  await guided.getByRole("button", { name: "Start study session" }).click();
+  await expect(page).toHaveURL(reviewerUrl);
+});
+
+test("asks within one course, saves a guide and grades a quiz built from it", async ({ page, request, spaceIds }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const course = await readJson<SpaceSummary>(await request.post("/api/spaces", { data: { title: "Water cycle" } }));
+  spaceIds.add(course.id);
+  const quote = "Evaporation happens when liquid water changes into vapor at the surface.";
+  await readJson<MaterialUploadResponse>(await request.post("/api/materials", {
+    multipart: { title: "Evaporation notes", spaceId: course.id, rawText: quote },
+  }));
+  const model = createServer(async (req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/api/tags") { res.end(JSON.stringify({ models: [{ name: testModel, size: 100 }] })); return; }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (body.messages[0].content.startsWith("Review study questions.")) {
+      res.end(JSON.stringify({ message: { content: JSON.stringify({ accepted: [0] }) } }));
+      return;
+    }
+    const quiz = body.messages[0].content.includes("multiple-choice");
+    res.end(JSON.stringify({ message: { content: JSON.stringify({ items: [quiz
+      ? { source: 1, quote, question: "What change happens during evaporation?", answer: "liquid water changes into vapor",
+        distractors: ["a gas becomes liquid", "a liquid turns into ice", "ice becomes liquid"] }
+      : { source: 1, quote, heading: "Evaporation", group: "Key ideas" }] }) } }));
+  });
+  await new Promise<void>((resolve) => model.listen(11435, "127.0.0.1", resolve));
+  try {
+    await page.goto("/library?space=" + course.id);
+    await page.getByRole("textbox", { name: "Ask Basti" }).fill("Make a study guide about Evaporation");
+    await page.getByRole("button", { name: "Generate", exact: true }).click();
+    await page.getByRole("link", { name: "Open study guide" }).click();
+    await expect(page.getByText(quote, { exact: true })).toBeVisible();
+    const source = page.getByRole("button", { name: /Evaporation notes/ });
+    await source.click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(source).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByRole("link", { name: "Make a quiz from this guide" }).click();
+    await page.getByRole("button", { name: "Generate", exact: true }).click();
+    await page.getByRole("link", { name: "Open quiz", exact: true }).click();
+    await expect(page).toHaveURL(/\/study\/[\da-f-]+$/iu);
+    const savedId = new URL(page.url()).pathname.split("/").at(-1)!;
+    const preSubmit = await readReviewer(request, savedId);
+    expect(preSubmit.items[0]).toMatchObject({ answer: "", citations: [] });
+    await page.getByRole("radio", { name: "a gas becomes liquid", exact: true }).check();
+    await page.getByRole("button", { name: "Submit quiz" }).click();
+    await expect(page.getByText("You got 0 of 1 right")).toBeVisible();
+    await page.getByRole("button", { name: "Retry missed questions" }).click();
+    await page.getByRole("radio", { name: "liquid water changes into vapor" }).check();
+    await page.getByRole("button", { name: "Submit quiz" }).click();
+    await expect(page.getByText("You got 1 of 1 right")).toBeVisible();
+    await page.goto("/library?space=" + course.id + "&tab=saved");
+    await expect(page.getByRole("link", { name: /Evaporation.*Quiz/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Evaporation.*Study guide/ })).toBeVisible();
+  } finally {
+    await new Promise<void>((resolve) => model.close(() => resolve()));
   }
 });

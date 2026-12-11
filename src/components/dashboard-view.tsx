@@ -62,7 +62,7 @@ export function DashboardView() {
       setError(
         err instanceof Error
           ? err.message
-          : "Unable to connect to local SQLite study store."
+          : "Could not load your study activity."
       );
     } finally {
       setLoading(false);
@@ -92,54 +92,14 @@ export function DashboardView() {
   return (
     <div className="space-y-10">
       {/* Editorial Hero Header */}
-      <section className="space-y-4 border-b border-border-hairline pb-8">
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusPill
-            tone="recalled"
-            icon={<ShieldCheck weight="bold" className="h-3.5 w-3.5" aria-hidden="true" />}
-          >
-            Local-First Study Workspace
-          </StatusPill>
-          <StatusPill tone="neutral">FSRS · SM-2 · Blurting</StatusPill>
+      <section className="grid gap-5 border-b border-border-hairline pb-6 sm:grid-cols-[1fr_auto] sm:items-end">
+        <div>
+          <h1 className="font-editorial text-4xl">Today</h1>
+          <p className="mt-2 text-ink-muted">Pick up a course or make something to study.</p>
         </div>
-
-        <h1 className="font-editorial text-4xl font-medium text-ink sm:text-5xl">
-          Retrieve first. Verify against your source.
-        </h1>
-        <p className="prose-measure text-base text-ink-muted">
-          Basti organizes your course lectures into local Spaces and turns them
-          into grounded Blurting sessions, Active Recall prompts, and FSRS/SM-2
-          flashcard decks — stored privately on your machine.
-        </p>
-
-        <div className="flex flex-wrap items-center gap-3 pt-2">
-          {firstResumeSetId ? (
-            <Link
-              href={`/study/${firstResumeSetId}`}
-              className="inline-flex items-center gap-2 rounded-md bg-cta-bg px-4 py-2.5 text-sm font-medium text-cta-fg transition-colors hover:bg-cta-hover"
-            >
-              <Lightning weight="bold" className="h-4 w-4" aria-hidden="true" />
-              Resume Study Session
-              <ArrowRight weight="bold" className="h-4 w-4" aria-hidden="true" />
-            </Link>
-          ) : (
-            <Link
-              href="/library"
-              className="inline-flex items-center gap-2 rounded-md bg-cta-bg px-4 py-2.5 text-sm font-medium text-cta-fg transition-colors hover:bg-cta-hover"
-            >
-              <Books weight="bold" className="h-4 w-4" aria-hidden="true" />
-              Upload Study Material
-              <ArrowRight weight="bold" className="h-4 w-4" aria-hidden="true" />
-            </Link>
-          )}
-
-          <Link
-            href="/discover"
-            className="inline-flex items-center gap-2 rounded-md border border-border-hairline bg-surface px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:border-border-strong hover:bg-surface-subtle"
-          >
-            <Compass weight="bold" className="h-4 w-4" aria-hidden="true" />
-            Run 5-Step Method Diagnostic
-          </Link>
+        <div className="flex flex-wrap gap-2">
+          {firstResumeSetId && <Link className="rounded-lg border border-border-control px-4 py-2 text-sm" href={`/study/${firstResumeSetId}`}>Resume study</Link>}
+          <Link href="/library" className="inline-flex items-center gap-2 rounded-lg bg-cta-bg px-4 py-2 text-sm text-cta-fg">Open courses <ArrowRight size={16} /></Link>
         </div>
       </section>
 
@@ -215,7 +175,7 @@ export function DashboardView() {
         <Card className="flex flex-col justify-between space-y-4 md:col-span-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium uppercase tracking-[0.06em] text-ink-muted">
-              Local Materials
+              Notes
             </span>
             <FileText weight="bold" className="h-4 w-4 text-ink-muted" aria-hidden="true" />
           </div>
@@ -224,7 +184,7 @@ export function DashboardView() {
               {loading ? "—" : materials.length}
             </p>
             <p className="mt-1 text-xs text-ink-muted">
-              Citation-anchored documents in local SQLite.
+              Notes across your courses.
             </p>
           </div>
           <Link

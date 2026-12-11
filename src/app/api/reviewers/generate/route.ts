@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
-import { itemCitations, materials, reviewerSets, sourceChunks, srsStates, studyItems } from "@/db/schema";
+import { itemCitations, materials, reviewerSets, srsStates, studyItems } from "@/db/schema";
+import { retrieveChunks } from "@/db/retrieval";
 import { requireSpace } from "@/db/spaces";
 import { ApiError, errorResponse, readJson } from "@/lib/api-error";
 import type { GenerateReviewerResponse } from "@/lib/dto";
@@ -12,7 +13,7 @@ import { generateSchema, type StudyMethodType } from "@/lib/validation";
 
 export const runtime = "nodejs";
 const methodTitle: Record<StudyMethodType, string> = {
-  flashcards: "Flashcards", active_recall: "Active Recall", blurting: "Blurting",
+  flashcards: "Flashcards", active_recall: "Active Recall", blurting: "Blurting", self_explanation: "Self-Explanation",
 };
 
 export async function POST(request: Request) {
@@ -34,13 +35,14 @@ export async function POST(request: Request) {
     }
     const selected = material ? [material] : members.filter((member) => member.status === "ready");
     if (!selected.length) throw new ApiError(422, "NO_READY_MATERIALS", "This space has no ready materials in the selection.");
-    const chunks = selected.flatMap((source) => db.select().from(sourceChunks)
-      .where(eq(sourceChunks.materialId, source.id)).orderBy(asc(sourceChunks.chunkIndex)).all());
+    const chunks = retrieveChunks(selected.map(({ id }) => id), input.focus ?? "", input.section ?? "", input.generationMode === "llm");
+    if (!chunks.length) throw new ApiError(422, "NO_EVIDENCE", "No source passages match. Try a different topic or widen your material selection.");
     const materialsById = space ? Object.fromEntries(selected.map(({ id, title, fileType }) => [id, { title, fileType }])) : undefined;
     const generated = await generateReviewer({
-      chunks, methodType: input.methodType, materialType: selected[0].fileType, maxItems: input.maxItems,
+      chunks, methodType: input.methodType, materialType: selected[0].fileType, maxItems: input.maxItems, focus: input.focus,
       materialsById, includeMaterialTitleInCitation: Boolean(space),
     }, input.generationMode, input.allowExternalLlm);
+    if (!generated.items.length) throw new ApiError(422, "NO_STUDY_ITEMS", "No usable items were generated. Change the topic or try offline generation.");
     const now = new Date();
     const reviewerSetId = randomUUID();
     const itemType = itemTypeForMethod[input.methodType];
@@ -77,7 +79,7 @@ export async function POST(request: Request) {
     }, { behavior: "immediate" });
     const response: GenerateReviewerResponse = {
       reviewerSetId, itemCount: generated.items.length, unverifiedCount: generated.unverifiedCount,
-      privacyScope: generated.privacyScope,
+      privacyScope: generated.privacyScope, excerptCount: generated.excerptCount, requestedCount: input.maxItems,
     };
     return Response.json(response, { status: 201 });
   } catch (error) {

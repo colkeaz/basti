@@ -60,6 +60,8 @@ export function BlurtingStudio({ detail }: { detail: ReviewerSetDetail }) {
   const [sendingToFsrs, setSendingToFsrs] = useState(false);
   const [sentToFsrsCount, setSentToFsrsCount] = useState<number | null>(null);
 
+  const [gapDeckId, setGapDeckId] = useState<string | null>(null);
+
   // Restore localStorage draft on mount (Strict Mode safe: autosave waits for hydratedKey === draftKey)
   useEffect(() => {
     try {
@@ -193,37 +195,16 @@ export function BlurtingStudio({ detail }: { detail: ReviewerSetDetail }) {
     if (!evaluation || evaluation.missed.length === 0 || sendingToFsrs) return;
     setSendingToFsrs(true);
     setError(null);
-    let scheduled = 0;
-
     try {
-      for (const missed of evaluation.missed) {
-        // Match missed concept to an existing studyItemId if provided or by chunk/prompt
-        const matchedItem =
-          (missed.studyItemId
-            ? detail.items.find((it) => it.id === missed.studyItemId)
-            : undefined) ??
-          detail.items.find((it) =>
-            it.citations.some((c) => c.sourceChunkId === missed.sourceChunkId)
-          ) ??
-          detail.items[0];
-
-        if (!matchedItem) continue;
-
-        const res = await fetch("/api/study/srs/review", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            studyItemId: matchedItem.id,
-            rating: 1,
-            algorithm: "fsrs",
-            durationMs: 0,
-          }),
-        });
-        if (res.ok) {
-          scheduled += 1;
-        }
-      }
-      setSentToFsrsCount(scheduled);
+      const res = await fetch("/api/study/blurting/save-gaps", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attemptId: evaluation.attemptId }),
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error ?? "Could not save missed concepts.");
+      setSentToFsrsCount(result.count);
+      setGapDeckId(result.deckId);
     } catch (err) {
       setError(
         err instanceof Error
@@ -241,6 +222,7 @@ export function BlurtingStudio({ detail }: { detail: ReviewerSetDetail }) {
     setElapsedSeconds(0);
     setEvaluation(null);
     setSentToFsrsCount(null);
+    setGapDeckId(null);
     setRestoredDraft(false);
     setError(null);
     setLiveAnnouncement("Started a new blurting free-recall round. Timer reset.");
@@ -256,7 +238,7 @@ export function BlurtingStudio({ detail }: { detail: ReviewerSetDetail }) {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline pb-4">
             <div className="space-y-1">
               <StatusPill tone="neutral">
-                Phase 1 · Effort-Before-Reveal
+                Recall from memory
               </StatusPill>
               <h2 className="font-editorial text-2xl font-medium text-ink">
                 Blank-Page Free Recall
@@ -525,7 +507,8 @@ export function BlurtingStudio({ detail }: { detail: ReviewerSetDetail }) {
                 ))}
               </div>
 
-              {evaluation.missed.length > 0 && (
+              {gapDeckId && <a href={`/study/${gapDeckId}`} className="text-sm underline">Open saved flashcards</a>}
+              {evaluation.missed.length > 0 && !gapDeckId && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline pt-5">
                   <p className="text-xs text-ink-muted">
                     Convert gaps directly into spaced repetition reviews.
